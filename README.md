@@ -5,6 +5,14 @@ camera — and, more importantly, an open, documented path to **absolute
 per-pixel temperature** from its raw USB flow, including the calibration
 model, the vendor palette and the plug-in race needed on macOS.
 
+![thgmini live UI while streaming](assets/ui_live.png)
+
+*The app while streaming from a connected camera: raw radiometric plane
+rendered with the vendor palette, OSD readouts and crosshair spot markers,
+status LED and capture controls.  The streaming area is shown as-is; the
+device-serial and save-path lines are blurred in this screenshot for
+privacy.*
+
 ![vendor palette](assets/palette_thg.png)
 
 *The `thg` palette, measured pixel-exact from the device's own rendered

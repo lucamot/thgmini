@@ -447,6 +447,7 @@ class App:
         self.legend = tk.Canvas(root, width=84, height=VIEW, highlightthickness=0)
         self._layout()
         self.font = self._load_font(15)
+        root.after(800, self._log_geom)
         self.tick()
 
     # -- helpers
@@ -489,6 +490,12 @@ class App:
             self.legend.grid(row=0, column=2, padx=(0, 6), pady=4)
         else:
             self.legend.grid_forget()
+
+    def _log_geom(self):
+        # window rectangle on screen — local diagnostic aid only
+        self.logf.write(f'[{time.strftime("%H:%M:%S")}] win geom '
+                        f'{self.root.winfo_rootx()},{self.root.winfo_rooty()}'
+                        f',{self.root.winfo_width()},{self.root.winfo_height()}\n')
 
     def _status(self, m):
         self.msg_q.append(m)
@@ -830,7 +837,9 @@ class App:
 
 def main():
     root = tk.Tk()
-    App(root)
+    app = App(root)
+    if '--arm' in sys.argv:     # test hook: start the plug-in race at launch
+        root.after(300, app.connect)
     root.mainloop()
 
 
