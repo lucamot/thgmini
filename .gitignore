@@ -1,0 +1,15 @@
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# raw captures / binary artifacts (privacy + size: never commit thermal data)
+*.bin
+*.raw
+*.npy
+*.mp4
+*.log
+
+# editor / os
+.DS_Store
