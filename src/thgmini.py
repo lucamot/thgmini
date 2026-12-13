@@ -319,6 +319,7 @@ class App:
         self.rec_proc = None               # ffmpeg video recorder pipe
         self.rec_path = None
         self.rec_n = 0
+        self.rec_t0 = None
         self.live = None
         self.last_gray = None
         self.msg_q = deque(maxlen=8)
@@ -423,6 +424,9 @@ class App:
         self.rec_btn = ttk.Button(cap, text='Record video (MP4)',
                                   command=self.toggle_rec, state='disabled')
         self.rec_btn.pack(fill='x', pady=(4, 0))
+        self.rec_lbl = tk.Label(cap, text='', anchor='w', justify='left',
+                                wraplength=230, fg='#666666')
+        self.rec_lbl.pack(fill='x', pady=(2, 0))
 
         # ---- preview (center)
         self.canvas = tk.Canvas(root, width=VIEW, height=VIEW, highlightthickness=0)
@@ -505,6 +509,8 @@ class App:
             self._status(f'record unavailable: {e}')
             return
         self.rec_n = 0
+        self.rec_t0 = time.time()
+        self.rec_btn.config(text='Stop recording (save MP4)')
         self._status(f'recording video to {self.rec_path}')
 
     def _rec_stop(self):
@@ -518,6 +524,8 @@ class App:
             p.wait(timeout=10)
         except Exception:
             p.kill()
+        self.rec_btn.config(text='Record video (MP4)')
+        self.rec_lbl.config(text=f'saved {n} frames to {os.path.basename(path)}')
         self._status(f'recording saved: {n} frames to {path}')
 
     def _rec_frame(self):
@@ -528,6 +536,7 @@ class App:
             self.rec_n += 1
         except OSError:
             self.rec_proc = None
+            self.rec_btn.config(text='Record video (MP4)')
             self._status('recorder died mid-stream — clip may be truncated')
 
     def _apply_state(self):
@@ -552,6 +561,10 @@ class App:
         self.rec_btn.config(state='normal' if (self.rec_proc is not None or
                                                self.state == 'live')
                             else 'disabled')
+        if self.rec_proc is None:
+            self.rec_lbl.config(text=('click Record to start; click the button '
+                                      'again to stop and save' if
+                                      self.state == 'live' else ''))
 
     def connect(self):
         if self.live is None:
@@ -637,6 +650,10 @@ class App:
             self.render(gray)
             if self.rec_proc is not None:
                 self._rec_frame()      # one 480x480 RGB frame per tick
+                el = int(time.time() - self.rec_t0)
+                self.rec_lbl.config(
+                    text=f'REC {el // 60:02d}:{el % 60:02d} · {self.rec_n} '
+                         f'frames — click Stop to finish')
         while self.msg_q:
             self.last_status = self.msg_q.popleft()
         if self.state != self.shown_state:
