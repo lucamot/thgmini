@@ -13,6 +13,7 @@ Run:  python3 thgmini.py   (needs pyusb; libusb from the system package)
 Linux: same code; interface 1 can usually be claimed directly (no race);
        a udev rule may be needed for permissions.
 """
+import json
 import os
 import sys
 import time, threading
@@ -22,7 +23,7 @@ from devices import find as dev_find, id_text, read_ids
 import numpy as np
 from PIL import Image, ImageTk, ImageDraw, ImageFont, ImageFilter
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog
 
 FRAME = 67724          # bytes per bulk frame in the capture file layout
 W = H = 96             # radiometric plane size
@@ -342,6 +343,7 @@ class App:
         self.mir_h = tk.BooleanVar(value=False)
         self.mir_v = tk.BooleanVar(value=False)
         self.show_legend = tk.BooleanVar(value=True)
+        self.outdir = tk.StringVar(value=self._load_prefs())   # save location
         self.lo = tk.DoubleVar(value=10.0)
         self.hi = tk.DoubleVar(value=35.0)
         self.state = 'off'          # off | armed | live | err
@@ -419,6 +421,13 @@ class App:
         # -- capture
         cap = ttk.LabelFrame(ctl, text='Capture', padding=6)
         cap.pack(fill='x', pady=(8, 0))
+        ttk.Label(cap, text='Save files to').pack(anchor='w')
+        row = ttk.Frame(cap)
+        row.pack(fill='x', pady=(2, 4))
+        ttk.Entry(row, textvariable=self.outdir).pack(side='left', fill='x',
+                                                      expand=True)
+        ttk.Button(row, text='Browse…', command=self._browse_out).pack(
+            side='left', padx=(4, 0))
         ttk.Button(cap, text='Save JPG of current frame',
                    command=self.save_jpg).pack(fill='x')
         self.rec_btn = ttk.Button(cap, text='Record video (MP4)',
@@ -495,13 +504,44 @@ class App:
         elif m.startswith(('live stopped', 'live disconnected')):
             self.state = 'off'
 
-    # -- video recording (ffmpeg rawvideo pipe; MP4 to ~/Downloads)
+    # -- save location (persisted in ~/.thgmini.json)
+    PREFS = os.path.expanduser('~/.thgmini.json')
+
+    def _load_prefs(self):
+        try:
+            with open(self.PREFS) as f:
+                d = json.load(f)
+            return d.get('outdir') or os.path.expanduser('~/Downloads')
+        except Exception:
+            return os.path.expanduser('~/Downloads')
+
+    def _save_prefs(self):
+        try:
+            with open(self.PREFS, 'w') as f:
+                json.dump({'outdir': self.outdir.get()}, f)
+        except OSError:
+            pass
+
+    def _browse_out(self):
+        d = filedialog.askdirectory(
+            initialdir=os.path.expanduser(self.outdir.get() or '.'))
+        if d:
+            self.outdir.set(d)
+            self._save_prefs()
+            self._status(f'save directory: {d}')
+
+    def _outdir(self):
+        d = os.path.expanduser(self.outdir.get() or '~/Downloads')
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    # -- video recording (ffmpeg rawvideo pipe; MP4 to the save directory)
     def toggle_rec(self):
         if self.rec_proc is not None:
             self._rec_stop()
             return
-        self.rec_path = (os.path.expanduser('~/Downloads/thgmini_') +
-                         time.strftime('%Y%m%d_%H%M%S') + '.mp4')
+        self.rec_path = os.path.join(
+            self._outdir(), 'thgmini_' + time.strftime('%Y%m%d_%H%M%S') + '.mp4')
         try:
             self.rec_proc = open_recorder(self.rec_path)
         except (OSError, FileNotFoundError) as e:
@@ -600,8 +640,8 @@ class App:
         if self.cur_img is None:
             self._status('no frame to save yet')
             return
-        path = (os.path.expanduser('~/Downloads/thgmini_') +
-                time.strftime('%Y%m%d_%H%M%S') + '.jpg')
+        path = os.path.join(self._outdir(),
+                            'thgmini_' + time.strftime('%Y%m%d_%H%M%S') + '.jpg')
         self.cur_img.save(path, quality=92)
         self._status(f'saved {path}')
 

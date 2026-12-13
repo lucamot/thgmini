@@ -24,6 +24,9 @@ legend bar (cold indigo → violet → red → orange → yellow → white-hot).
 * "IR enhance": an open emulation of the vendor's detail-enhanced render,
   tuned against the vendor's own JPEGs.
 * Save the current frame as JPG; optional lateral color/temperature legend.
+* **Configurable save directory** for JPGs and MP4s (Capture section →
+  *Save files to* + *Browse…*; remembered in `~/.thgmini.json`).  Every save
+  reports the full path in the status line.
 * **Record the live view to MP4** (Capture section → *Record video*; pipes the
   rendered frames to ffmpeg — needs `ffmpeg` on PATH; clip lands in
   `~/Downloads`).
