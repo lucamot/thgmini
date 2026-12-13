@@ -74,11 +74,33 @@ def test_profiles():
     print('ok  device profiles: exact match, fallback text, id line')
 
 
+def test_recorder():
+    """Optional: pipe frames through ffmpeg and check a playable MP4."""
+    import shutil
+    import tempfile
+    if shutil.which('ffmpeg') is None:
+        print('skip recorder: ffmpeg not on PATH')
+        return
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, 't.mp4')
+        p = m.open_recorder(path)
+        frame = (np.random.default_rng(0)
+                 .integers(0, 255, (m.VIEW, m.VIEW, 3), dtype=np.uint8))
+        for _ in range(30):
+            p.stdin.write(frame.tobytes())
+        p.stdin.close()
+        p.wait(timeout=15)
+        assert p.returncode == 0, p.returncode
+        assert os.path.getsize(path) > 1000, os.path.getsize(path)
+    print('ok  recorder: ffmpeg rawvideo pipe produces a non-empty MP4')
+
+
 def main():
     test_palettes()
     test_frame_strip_and_plane()
     test_t4_anchors()
     test_profiles()
+    test_recorder()
     print('ALL OFFLINE TESTS PASS')
 
 

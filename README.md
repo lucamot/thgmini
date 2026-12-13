@@ -24,6 +24,9 @@ legend bar (cold indigo → violet → red → orange → yellow → white-hot).
 * "IR enhance": an open emulation of the vendor's detail-enhanced render,
   tuned against the vendor's own JPEGs.
 * Save the current frame as JPG; optional lateral color/temperature legend.
+* **Record the live view to MP4** (Capture section → *Record video*; pipes the
+  rendered frames to ffmpeg — needs `ffmpeg` on PATH; clip lands in
+  `~/Downloads`).
 * Shows the **connected camera's identity** (model profile, VID:PID, serial)
   in the Camera panel.
 
@@ -41,6 +44,7 @@ with the GW192A layout and flagged "layout guessed" in the UI.
 
 ```
 python3 -m venv .venv && .venv/bin/pip install numpy pillow pyusb
+# optional, only for video recording: ffmpeg on PATH (brew install ffmpeg / apt install ffmpeg)
 # libusb from the system package (macOS: brew install libusb;
 # Linux: apt install libusb-1.0-0 and add a udev rule for the device)
 .venv/bin/python src/thgmini.py

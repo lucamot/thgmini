@@ -77,6 +77,25 @@ def make_lut(name):
 
 
 # ---------------------------------------------------------------- stream parsing
+def open_recorder(path, fps=25, size=VIEW):
+    """Spawn ffmpeg as a rawvideo sink; returns the Popen (stdin = frame pipe).
+
+    Raises FileNotFoundError when ffmpeg is not on PATH, OSError otherwise.
+    Kept module-level so tests can exercise it without a GUI or camera.
+    """
+    import shutil
+    import subprocess
+    exe = shutil.which('ffmpeg')
+    if exe is None:
+        raise FileNotFoundError('ffmpeg not found on PATH')
+    cmd = [exe, '-y', '-loglevel', 'error', '-f', 'rawvideo',
+           '-pix_fmt', 'rgb24', '-s', f'{size}x{size}', '-r', str(fps), '-i', '-',
+           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+           '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def strip_headers(fr):
     return b''.join(fr[k * 1002 + 2:k * 1002 + 1002]
                     for k in range(FRAME // 1002 + 1) if k * 1002 + 2 <= len(fr))
@@ -297,6 +316,9 @@ class App:
         self.spot = None
         self.rot = tk.IntVar(value=0)      # preview rotation, clockwise deg
         self.cur_img = None                # last rendered PIL image (for Save)
+        self.rec_proc = None               # ffmpeg video recorder pipe
+        self.rec_path = None
+        self.rec_n = 0
         self.live = None
         self.last_gray = None
         self.msg_q = deque(maxlen=8)
@@ -398,6 +420,9 @@ class App:
         cap.pack(fill='x', pady=(8, 0))
         ttk.Button(cap, text='Save JPG of current frame',
                    command=self.save_jpg).pack(fill='x')
+        self.rec_btn = ttk.Button(cap, text='Record video (MP4)',
+                                  command=self.toggle_rec, state='disabled')
+        self.rec_btn.pack(fill='x', pady=(4, 0))
 
         # ---- preview (center)
         self.canvas = tk.Canvas(root, width=VIEW, height=VIEW, highlightthickness=0)
@@ -466,6 +491,45 @@ class App:
         elif m.startswith(('live stopped', 'live disconnected')):
             self.state = 'off'
 
+    # -- video recording (ffmpeg rawvideo pipe; MP4 to ~/Downloads)
+    def toggle_rec(self):
+        if self.rec_proc is not None:
+            self._rec_stop()
+            return
+        self.rec_path = (os.path.expanduser('~/Downloads/thgmini_') +
+                         time.strftime('%Y%m%d_%H%M%S') + '.mp4')
+        try:
+            self.rec_proc = open_recorder(self.rec_path)
+        except (OSError, FileNotFoundError) as e:
+            self.rec_proc = None
+            self._status(f'record unavailable: {e}')
+            return
+        self.rec_n = 0
+        self._status(f'recording video to {self.rec_path}')
+
+    def _rec_stop(self):
+        p, path, n = self.rec_proc, self.rec_path, self.rec_n
+        self.rec_proc = None
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=10)
+        except Exception:
+            p.kill()
+        self._status(f'recording saved: {n} frames to {path}')
+
+    def _rec_frame(self):
+        if self.rec_proc is None or self.cur_img is None:
+            return
+        try:
+            self.rec_proc.stdin.write(self.cur_img.tobytes())
+            self.rec_n += 1
+        except OSError:
+            self.rec_proc = None
+            self._status('recorder died mid-stream — clip may be truncated')
+
     def _apply_state(self):
         """main-thread: sync LED + buttons with self.state"""
         self.shown_state = self.state
@@ -485,6 +549,9 @@ class App:
         else:
             self.connect_btn.config(state='normal', text='Connect camera')
             self.stop_btn.pack_forget()
+        self.rec_btn.config(state='normal' if (self.rec_proc is not None or
+                                               self.state == 'live')
+                            else 'disabled')
 
     def connect(self):
         if self.live is None:
@@ -505,6 +572,8 @@ class App:
         self.live = None      # re-arm the Connect button after a failed live
 
     def stop_live(self):
+        if self.rec_proc is not None:
+            self._rec_stop()
         if self.live:
             self.live.stop.set()
             self.live = None
@@ -566,6 +635,8 @@ class App:
         gray = self._next_frame()
         if gray is not None:
             self.render(gray)
+            if self.rec_proc is not None:
+                self._rec_frame()      # one 480x480 RGB frame per tick
         while self.msg_q:
             self.last_status = self.msg_q.popleft()
         if self.state != self.shown_state:
