@@ -33,7 +33,8 @@ for a certified match.
    just test it.
 2. **Bulk geometry**: run `python3 tools/probe_device.py --capture-sec 5
    --out p.bin`.  On macOS this wins the plug-in race (same as thgmini); on
-   Linux the interface claims directly (untested).  The probe reports the
+   Linux the interface claims directly (needs `udev/60-thgmini.rules` for
+   permissions).  The probe reports the
    transfer size,
    infers the frame size and plane statistics, and prints a draft
    `DeviceProfile(...)` literal.  If the inference misses, inspect `p.bin`

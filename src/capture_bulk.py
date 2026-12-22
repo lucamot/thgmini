@@ -13,57 +13,89 @@ def log(*a):
 def find():
     return usb.core.find(idVendor=VID, idProduct=PID)
 
-# Phase A: wait for device to disappear (user unplugs)
-if not IMMEDIATE:
-    t0 = time.time()
-    log('phase A: waiting for device to disappear...')
-    while time.time() - t0 < 300:
-        if find() is None:
-            log('device gone, arming race')
-            break
-        time.sleep(0.05)
-    else:
-        log('TIMEOUT waiting for unplug; exit')
-        sys.exit(1)
-
-# Phase B: tight-poll with NT racer threads; the instant it enumerates, claim iface 1.
-# NOTE: pyusb Device from find() is already open; no .open() call.
+IS_MAC = sys.platform == 'darwin'
 t0 = time.time()
 dev = None
-fails = 0
-lock = threading.Lock()
 
-def racer():
-    global dev, fails
-    while time.time() - t0 < 600:
-        with lock:
-            if dev is not None:
-                return
+if IS_MAC:
+    # Phase A: wait for device to disappear (user unplugs)
+    if not IMMEDIATE:
+        log('phase A: waiting for device to disappear...')
+        while time.time() - t0 < 300:
+            if find() is None:
+                log('device gone, arming race')
+                break
+            time.sleep(0.05)
+        else:
+            log('TIMEOUT waiting for unplug; exit')
+            sys.exit(1)
+
+    # Phase B: tight-poll with NT racer threads; the instant it enumerates,
+    # claim iface 1.  NOTE: pyusb Device from find() is already open; no
+    # .open() call.
+    fails = 0
+    lock = threading.Lock()
+
+    def racer():
+        global dev, fails
+        while time.time() - t0 < 600:
+            with lock:
+                if dev is not None:
+                    return
+            d = find()
+            if d is not None:
+                try:
+                    usb.util.claim_interface(d, 1)
+                    with lock:
+                        if dev is None:
+                            dev = d
+                            log(f'*** WON RACE: claimed iface 1 at +{time.time()-t0:.3f}s ***')
+                    return
+                except Exception as e:
+                    with lock:
+                        fails += 1
+                        f = fails
+                    if f <= 3 or f % 1000 == 0:
+                        log(f'claim fail #{f} at +{time.time()-t0:.3f}s: {e!r}')
+            time.sleep(0.0002)
+
+    NT = 4
+    for _ in range(NT):
+        threading.Thread(target=racer, daemon=True).start()
+    while dev is None and time.time() - t0 < 600:
+        time.sleep(0.05)
+    if dev is None:
+        log(f'LOST RACE after {fails} failed claims; exit')
+        sys.exit(2)
+else:
+    # Linux/other: no race — wait for the device to settle (GW192A briefly
+    # re-enumerates 0106 -> 0102 right after plug-in) and claim directly.
+    # The kernel's uvcvideo may bind the vendor interface too, so detach it
+    # first or libusb_claim_interface returns EBUSY.
+    log('direct mode: waiting for device, then claiming iface 1...')
+    while dev is None and time.time() - t0 < 120:
         d = find()
         if d is not None:
             try:
+                try:
+                    d.detach_kernel_driver(1)
+                except Exception:
+                    pass  # not kernel-bound — fine
                 usb.util.claim_interface(d, 1)
-                with lock:
-                    if dev is None:
-                        dev = d
-                        log(f'*** WON RACE: claimed iface 1 at +{time.time()-t0:.3f}s ***')
-                return
+                dev = d
+                log(f'claimed iface 1 directly at +{time.time()-t0:.3f}s')
+                break
             except Exception as e:
-                with lock:
-                    fails += 1
-                    f = fails
-                if f <= 3 or f % 1000 == 0:
-                    log(f'claim fail #{f} at +{time.time()-t0:.3f}s: {e!r}')
-        time.sleep(0.0002)
-
-NT = 4
-for _ in range(NT):
-    threading.Thread(target=racer, daemon=True).start()
-while dev is None and time.time() - t0 < 600:
-    time.sleep(0.05)
-if dev is None:
-    log(f'LOST RACE after {fails} failed claims; exit')
-    sys.exit(2)
+                log(f'claim failed: {e!r}')
+                if getattr(e, 'errno', None) == 13:
+                    log('permission denied — install udev/60-thgmini.rules '
+                        '(see README) and replug; exit')
+                    sys.exit(3)
+                time.sleep(0.3)
+        time.sleep(0.1)
+    if dev is None:
+        log('device not found / claim failed; exit')
+        sys.exit(2)
 
 # Parse VS header from raw config descriptor for bcdUVC + max payload size
 try:

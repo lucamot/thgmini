@@ -14,6 +14,10 @@ Use this on a camera model you want to add to thgmini (docs/DEVICES.md):
 macOS note: the camera is owned by UVCAssistant after enumeration, so the
 capture path races for interface 1 exactly like thgmini does.  Never kill
 UVCAssistant or any system process — that can freeze the machine.
+Linux note: interface 1 is free (the kernel UVC driver binds interface 0
+only), so the capture path claims it directly — no replug needed.  If the
+claim fails with 'Access denied', install udev/60-thgmini.rules (see README)
+and replug.
 """
 import argparse
 import os

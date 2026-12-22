@@ -10,8 +10,11 @@ Data path: bulk ep 0x81 (USB, macOS needs the plug-in race vs UVCAssistant)
   -> T^4 radiance balance (display/record calibration layer) -> palette + OSD.
 
 Run:  python3 thgmini.py   (needs pyusb; libusb from the system package)
-Linux: same code; interface 1 can usually be claimed directly (no race);
-       a udev rule may be needed for permissions.
+macOS: interface 1 is owned by UVCAssistant after enumeration, so the app
+       uses the plug-in race (arm, unplug, replug, claim).
+Linux: interface 1 is free (the kernel UVC driver binds interface 0 only),
+       so the app claims it directly — no race, no replug.  A udev rule is
+       needed for permissions: udev/60-thgmini.rules (see README).
 """
 import json
 import os
@@ -31,6 +34,7 @@ PLANE = W * H * 2
 UP = 5                 # preview upscale
 VIEW = W * UP          # 480
 VID, PID = 0x37B4, 0x0102
+IS_MAC = sys.platform == 'darwin'   # macOS: UVCAssistant plug-in race path
 
 # calibration layers (see TA_RE.md): display = what the THG Start screen shows
 MODELS = {'display': (2.88085e6, 5351.69), 'record': (2.30215e6, 5465.85)}
@@ -140,7 +144,7 @@ class Live:
             raise
 
     def _run(self, usb, usbutil):
-        dev = self._race(usb)
+        dev = self._race(usb) if IS_MAC else self._connect_direct(usb)
         if dev is None:
             self._log('not connected — click Connect camera to retry')
             if self.on_done:
@@ -253,6 +257,59 @@ class Live:
         won.set()
         return dev
 
+    def _connect_direct(self, usb):
+        """Linux/other path: claim the vendor interface directly — no plug-in
+        race, no replug.  Two Linux quirks handled here: the kernel's uvcvideo
+        driver may also bind the vendor interface (detach it before claiming
+        or libusb returns EBUSY), and right after plug-in the device briefly
+        re-enumerates (GW192A: 37b4:0106 -> 37b4:0102), so a non-exact match
+        is given a grace period before being claimed with a guessed layout."""
+        self._log('connecting directly (no race needed on this platform)...')
+        t0 = time.time()
+        guess_at = None
+        while time.time() - t0 < 120:
+            if self.stop.is_set():
+                return None
+            d, prof, exact = dev_find(usb)
+            if d is None:
+                guess_at = None
+                time.sleep(0.1)
+                continue
+            if not exact:
+                if guess_at is None:
+                    guess_at = time.time()
+                    self._log('device seen (layout guessed) — waiting for '
+                              're-enumeration to settle...')
+                    continue
+                if time.time() - guess_at < 5.0:
+                    time.sleep(0.2)
+                    continue
+                # grace period over, no exact match appeared: claim the guess
+            try:
+                try:
+                    d.detach_kernel_driver(1)
+                except Exception:
+                    pass  # not kernel-bound — claim proceeds normally
+                usb.util.claim_interface(d, 1)
+            except Exception as e:
+                if (getattr(e, 'errno', None) == 13
+                        or 'access denied' in str(e).lower()):
+                    self._log('permission denied — install udev/60-thgmini.rules '
+                              '(see README) and replug the camera')
+                    return None
+                if getattr(e, 'errno', None) == 16:
+                    self._log('claim failed: interface busy (kernel driver '
+                              'holding it?) — retrying')
+                else:
+                    self._log(f'claim failed {e!r} — retrying')
+                time.sleep(0.3)
+                continue
+            self.profile, self.exact = prof, exact
+            self._log('iface 1 claimed — streaming')
+            return d
+        self._log('not connected — click Connect camera to retry')
+        return None
+
     def _negotiate(self, dev, usb):
         try:
             raw = dev.ctrl_transfer(0x80, 0x06, 0x0200, 0, 512)
@@ -279,6 +336,9 @@ class Live:
     def _read_loop(self, dev, usb):
         buf = bytearray()
         n = 0
+        total = 0
+        t0 = time.time()
+        warned = False
         while not self.stop.is_set():
             try:
                 chunk = dev.read(0x81, 32768, timeout=500)
@@ -289,6 +349,17 @@ class Live:
                           f'reclaim?); click Connect to retry')
                 return
             buf += bytes(chunk)
+            total += len(chunk)
+            # Data is flowing but nothing decodes: the camera is stuck in its
+            # 8-bit UVC video mode instead of the radiometric one.  A fresh
+            # plug-in always comes up radiometric, so tell the user to replug.
+            if (not warned and n == 0 and total > 300_000
+                    and time.time() - t0 > 2.0):
+                warned = True
+                self._log('data is flowing but no radiometric frames decode — '
+                          'the camera looks stuck in 8-bit video mode; '
+                          'unplug it, wait a few seconds, and replug to get '
+                          'radiometric streaming back')
             while len(buf) >= FRAME + 64:
                 hit = -1
                 for shift in range(0, 64, 2):          # resync on grid drift
@@ -500,13 +571,14 @@ class App:
     def _status(self, m):
         self.msg_q.append(m)
         self.logf.write(f'[{time.strftime("%H:%M:%S")}] {m}\n')
-        if m.startswith(('stream committed', 'race WON')):
+        if m.startswith(('stream committed', 'race WON', 'iface 1 claimed')):
             self.state = 'live'
         elif m.startswith(('armed', 'waiting for unplug', 'racing:',
-                           'device seen', 'device gone')):
+                           'device seen', 'device gone', 'connecting')):
             self.state = 'armed'
         elif any(k in m for k in ('aborted', 'not connected', 'stream died',
-                                  'read error', 'racer crashed')):
+                                  'read error', 'racer crashed',
+                                  'permission denied')):
             self.state = 'err'
         elif m.startswith(('live stopped', 'live disconnected')):
             self.state = 'off'
@@ -597,7 +669,8 @@ class App:
             self.stop_btn.pack(fill='x', pady=(4, 0))
         elif self.state == 'armed':
             self.connect_btn.config(state='disabled',
-                                    text='Racing — replug now')
+                                    text='Racing — replug now' if IS_MAC
+                                    else 'Connecting…')
             self.stop_btn.pack_forget()
         elif self.state == 'err':
             self.connect_btn.config(state='normal', text='Retry connect')

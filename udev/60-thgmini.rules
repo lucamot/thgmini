@@ -1,0 +1,18 @@
+# thgmini — GOYOJO/THG GW192A-class USB thermal camera.
+# Give the active local session access to the camera's USB device so the
+# vendor bulk interface can be claimed without root.
+#
+# NOTE: keep the file number below 73!  systemd's 73-seat-late.rules only
+# queues the uaccess builtin (which applies the ACL) for devices that already
+# carry TAG+="uaccess" when it runs; a rule numbered >= 73 sets the tag too
+# late and the node silently ends up without an ACL.
+#
+# Install:
+#   sudo cp udev/60-thgmini.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#   (replug the camera afterwards)
+#
+# Adding another model of the family: add a matching line with its idProduct
+# (see docs/DEVICES.md).
+
+SUBSYSTEM=="usb", ATTRS{idVendor}=="37b4", ATTRS{idProduct}=="0102", TAG+="uaccess"

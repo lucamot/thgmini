@@ -57,18 +57,22 @@ with the GW192A layout and flagged "layout guessed" in the UI.
 python3 -m venv .venv && .venv/bin/pip install numpy pillow pyusb
 # optional, only for video recording: ffmpeg on PATH (brew install ffmpeg / apt install ffmpeg)
 # libusb from the system package (macOS: brew install libusb;
-# Linux: apt install libusb-1.0-0 and add a udev rule for the device)
+# Linux: apt install libusb-1.0-0)
+# Linux only: grant access to the camera (then replug it):
+#   sudo cp udev/60-thgmini.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
 .venv/bin/python src/thgmini.py
 ```
 
 ### Platform support
 
-Tested on **macOS only** (Apple Silicon, macOS 27, Python 3.15).  Linux and
-Windows support is **theoretical and untested**: the code paths should work
-(Linux can claim the vendor interface directly, no plug-in race needed;
-Windows would first need a WinUSB/libusb driver bound to the interface), but
-nothing there has been verified on real hardware.  Bug reports and measurements
-from other platforms are welcome (see [docs/DEVICES.md](docs/DEVICES.md)).
+The plug-in race, calibration and frame layout were developed and verified on
+**macOS** (Apple Silicon, macOS 27, Python 3.15).  **Linux** is supported via
+a direct-claim path — the kernel's UVC driver binds only interface 0, so the
+vendor interface can be claimed without any race (see below); it needs the
+udev rule for permissions.  Windows would first need a WinUSB/libusb driver
+bound to the interface and is untested.  Bug reports and measurements from
+other platforms are welcome (see [docs/DEVICES.md](docs/DEVICES.md)).
 
 ### Connecting on macOS (the plug-in race)
 
@@ -82,9 +86,30 @@ vendor interface must be won at plug-in time:
    frames streaming, and the camera ID line appears.
 
 It is a coin toss per replug; the app re-arms automatically. **Never kill
-system processes (e.g. UVCAssistant) to "free" the device** — on this
-hardware that has been observed to freeze the machine. On Linux the interface
-can usually be claimed directly.
+system processes (e.g. UVCAssistant) to “free” the device** — on this
+hardware that has been observed to freeze the machine.
+
+### Connecting on Linux (direct claim, no race)
+
+The kernel's `uvcvideo` driver binds only interface 0, so interface 1 is free
+and thgmini claims it directly — **plug the camera in, click Connect camera,
+no replug needed**.  Two prerequisites:
+
+1. `libusb-1.0-0` installed (`apt install libusb-1.0-0`);
+2. a udev rule so your user may open the device (one-time):
+   ```
+   sudo cp udev/60-thgmini.rules /etc/udev/rules.d/
+   sudo udevadm control --reload
+   ```
+   then replug the camera.  Without it the app reports
+   *permission denied* instead of streaming.  Keep the rule's file number
+   below 73 (see the comment inside it) — later-numbered rules set the
+   `uaccess` tag after systemd's ACL builtin has already run, and the
+   camera silently gets no ACL.
+
+The device briefly re-enumerates right after plug-in (it first appears as
+`37b4:0106` “Thermal Imager”, then as `37b4:0102`); the app waits for the
+right mode to settle before claiming.
 
 ### Absolute temperature
 
@@ -103,6 +128,7 @@ tools/      probe_device.py (new-model probe), make_assets.py
 tests/      test_offline.py (hardware-free self-tests)
 docs/       TEMPERATURE.md, DEVICES.md, LEGAL.md
 assets/     palette_thg.png
+udev/       60-thgmini.rules (Linux device-permission rule)
 ```
 
 Run the self-tests (no camera needed):

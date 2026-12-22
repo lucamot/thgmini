@@ -57,8 +57,12 @@ replug the camera; whichever thread claims interface 1 first owns the stream.
   (hard reboot required).  The race is the safe path; on Linux the interface
   can normally be claimed directly (a udev rule may be needed).
 
-**Platform status:** everything in this document was verified on macOS only;
-the Linux/Windows behaviour described here is theoretical and untested.
+**Platform status:** the race described here is a **macOS-only** workaround.
+On Linux the kernel's `uvcvideo` driver binds interface 0 only, so thgmini
+claims interface 1 directly — no race, no replug (a udev rule, see
+`udev/60-thgmini.rules`, is needed for permissions).  Everything else in this
+document was verified on macOS; the Linux/Windows behaviour below is
+theoretical and untested.
 * Cables matter: extension cables and marginal ports cause half-enumeration
   and hung claims.  Plug the camera directly into the machine when possible.
 
