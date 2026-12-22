@@ -7,6 +7,18 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
 
 ## Done
 
+- **Roadmap step 0 — module refactor (2026-12-22, branch `dev`):** pure
+  radiometry/palette logic extracted into `src/thermal.py` (MODELS, L_env,
+  T4, make_lut, THG_LUT_B64, FRAME/W/H/PLANE), re-exported from
+  `thgmini.py`; stub modules `measure.py`, `scenes.py`, `radiometric_io.py`
+  added with planned APIs documented. Behavior-preserving; `test_offline.py`
+  green throughout.
+- **Roadmap step 1 — quick wins (2026-12-22, branch `dev`):** °F/K display
+  units (`thermal.to_unit`/`fmt_t`, Units selector; all OSD/marker/legend
+  temps go through `fmt_t`, math stays °C) + `white_hot`/`black_hot`/`arctic`
+  palettes and palette inversion. New `tests/test_thermal.py` green.
+  *Live GW192A smoke check still pending (render path verified offline on
+  synthetic frames).*
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
@@ -28,11 +40,13 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
 
 ## To do
 
-Implementation of the roadmap, in order (all **not started** as of 2026-12-22):
+Implementation of the roadmap, in order (steps 0–1 done on branch `dev`
+as of 2026-12-22):
 
-- [ ] **Step 0** — module refactor: `thermal.py`, `measure.py`, `scenes.py`,
-      `radiometric_io.py` (plan §1). *Gate: D1 confirmed.*
-- [ ] **Step 1** — quick wins: °F/K units (C.7), extra palettes + inversion (C.1).
+- [x] **Step 0** — module refactor: `thermal.py`, `measure.py`, `scenes.py`,
+      `radiometric_io.py` (plan §1). *Gate: D1 confirmed — done 2026-12-22.*
+- [x] **Step 1** — quick wins: °F/K units (C.7), extra palettes + inversion (C.1).
+      *Done 2026-12-22; live smoke check pending.*
 - [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
       results table, local params, presets (A.1–A.7). *Core value step.*
 - [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
