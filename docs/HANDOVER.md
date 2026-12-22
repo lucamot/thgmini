@@ -4,6 +4,167 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-22 (late) — live-camera debugging: GW192A is in UVC **video** mode, not radiometric
+
+**Current focus:** the camera connects and `iface 1` *can* be claimed in the
+settled state, but `Live` decodes **zero frames** (`live=0q`). Diagnosed why
+the `0x81` bulk stream carries no decodable radiometric plane. **Root cause
+identified: the camera is streaming UVC *video* (8-bit YUY2/NV12-class), not
+the radiometric 96×96 u16 plane.** Also discovered that after a full
+power-cycle `iface 1` is **EBUSY for ~44 s** and the camera then
+**disconnected**. No product code changed — this was pure diagnosis.
+
+**What changed (branch `dev`, UNCOMMITTED):**
+
+- Added `tools/boot_listener.py` — diagnostic tool (stdlib + pyusb + numpy, no
+  GUI, no root). Waits for an unplug, then for re-enumeration, claims iface 1
+  at t=0 and logs a timestamped timeline of the bulk stream (bytes/sec +
+  radiometric-vs-video classification). Tolerates the 0106→0102 re-enumeration.
+  **Not product code**; safe to delete or keep as a bring-out aid.
+
+**Findings (this session):**
+
+*The device is dual-mode — this is the smoking gun:*
+
+- The full config descriptor (wTotalLength=396, read via iface 0) contains
+  **two `VS_EXT_UNIT` descriptors on iface 1 that embed ASCII pixel-format
+  names**: `1b 24 04 01 05 59 55 59 32 …` = **"YUY2"** and
+  `1b 24 04 02 01 4e 56 31 32 …` = **"NV12"** — both 8-bit UVC video formats
+  (exactly what iOS/AVFoundation and generic UVC hosts use for preview).
+  Plus 5× `subtype-0x05` format descriptors (indices 1,2,3,4,8,9) and a
+  `06 24 0d` compression ext. So the camera is **dual-mode**: UVC video *or*
+  radiometric (thgmini). It is currently in **video** mode.
+- iface 0 = VideoControl (class 0x0e sub 0x01, 5 endpoints, isochronous
+  `0x83` maxpkt 1288, `VC_EXT_UNIT` GUID `41769ea2-04de-e347-8b2b-f4341aff003b`);
+  iface 1 = VideoStreaming/vendor (class 0x0e sub 0x02, bulk IN `0x81` maxpkt
+  512). `bcdUVC = 0x0502` (UVC 1.10).
+
+*The current stream is video, not radiometric:*
+
+- Steady **~346,350 B/s** on `0x81`; per-second counts differ by exactly
+  **1002** → the stream is framed as 1002-B transfers with a `02 81` header at
+  offsets 0, 1002, 2004, … (the *same vendor framing* as the documented
+  radiometric layout — framing alone does **not** imply radiometric).
+- But the stripped payload is **not** the gray plane: `plane_of()` → `None`;
+  first 18432 B as u16 have mean ≈ 26000, min ≈ 0–9, max ≈ 65532–65535
+  (full-range / 8-bit-like), and **no** 18432-B window in a frame lands in the
+  3000–7000 gray band. That is video data in vendor framing.
+- Expected radiometric rate ≈ 67,724 B × ~12.5 fps ≈ **846 KB/s**; observed
+  346 KB/s → wrong mode.
+
+*Software knobs all ruled out (done without root):*
+
+- `Live._negotiate()` is a **NO-OP**: it reads the 48-B probe
+  `01 00 02 02 80 1a 06 00 … c8 ef … 03 01 00 01`, sets `buf[0]=1, buf[1]=0`
+  (already those values) and writes it back. Stream is byte-identical with and
+  without it.
+- Probe/commit byte sweep (commit `buf[0]`∈{0..5}, `buf[1]`∈{0,1,2} via
+  `0x21/0x01` wValue 0x0100 probe + 0x0200 commit): **every case still streams
+  video.** Mode is *not* selectable via VS_PROBE_COMMIT bytes.
+- `set_configuration(1)` → **EBUSY** (kernel: "interface 0 claimed by uvcvideo
+  while 'python' sets config #1").
+- `detach_kernel_driver(1)`: no kernel driver bound to iface 1.1; `uvcvideo`
+  binds only `1-4:1.0` (iface 0). `uvcvideo` refcount **0** → no V4L2 consumer
+  is streaming; the video on `0x81` is the **camera firmware** streaming on its
+  own. Persistent `uvcvideo 1-4:1.0: Non-zero status (-32)` (EPIPE) on the
+  status-completion handler after each enumeration.
+
+*Enumeration / power:*
+
+- The camera re-enumerates `0106 "Thermal Imager"` → `0102 "Camera"` on some
+  boots (13:44, 15:51); most boots go straight to `0102`. The PID does **not**
+  determine the mode (radiometric worked on a plain `0102` at 14:43).
+- The camera has **no battery / power button** — it dies when unplugged
+  (user-confirmed), so replug = full power cycle.
+
+*NEW — boot behaviour (via `tools/boot_listener.py`, this session):*
+
+- After a **full power-cycle** (unplug → ~3 s → replug): the camera enumerates
+  as `0102` (addr 40, port 4) but **iface 1 is `EBUSY` for ~44 s** — the
+  listener could not claim it even once.
+- At ~44 s after re-plug the camera **disconnected** ("No such device"); it was
+  then completely absent (no device, no `/dev/video*`, interfaces unbound).
+  **Unclear whether the user unplugged it or the firmware crashed / power-cycled
+  — confirm with the user.**
+- Contrast: in the *settled* state (camera plugged a while) iface 1 was freely
+  claimable and streamed video at 346 KB/s. So **boot ≠ settled**.
+- Earlier, right after the 16:26:41 re-enumeration, a **transient** was caught
+  where the camera emitted slow (~1.25 KB/s) `02 81`-framed data before
+  settling back into the 346 KB/s video stream.
+
+*Radiometric demonstrably worked before:*
+
+- Status-log history: at **14:43** streaming worked ("streaming: 25 frames" →
+  "500 frames"), so this camera/firmware *can* produce radiometric frames.
+  Something changed since then (mode/state), not the code.
+
+**State of the tree:** branch `dev`; `tools/boot_listener.py` is new and
+**uncommitted** (diagnostic aid); **no product code changed** this session.
+`tests/test_offline.py` + `tests/test_thermal.py` still green (untouched).
+Not pushed. `main` untouched.
+
+**Open questions:**
+
+1. Why is iface 1 **EBUSY for ~44 s** after boot? (Firmware init holding the
+   interface? uvcvideo? a stale handle from a previous process?)
+2. Did the camera disconnect because the user unplugged it, or did it crash /
+   power-cycle on its own?
+3. Does iface 1 become claimable if we wait **> 44 s**? Does the camera ever
+   boot *radiometric*, or does it always default to video?
+4. What puts the camera into radiometric mode — a vendor control on the
+   `VC_EXT_UNIT` (GUID `41769ea2-…`), the iOS/GOYOJO app, or a camera setting?
+5. What was different at the 14:43 success (camera state / firmware / session)?
+
+**Next steps (in order):**
+
+1. **Re-run `tools/boot_listener.py`**, but after re-plug **wait > 60 s** to see
+   whether iface 1 frees up and what the boot stream looks like once it does.
+   Confirm with the user whether the ~44 s disconnect was manual or a crash.
+2. **Test the uvcvideo hypothesis (needs root):** unbind `uvcvideo` from
+   `1-4:1.0` (or blacklist it), replug, and see whether the camera boots
+   *radiometric*. If yes, the fix is to keep uvcvideo off the device (or switch
+   mode) before claiming.
+3. **Dig the vendor control surface:** the `VC_EXT_UNIT` GUID `41769ea2-…` and
+   the VS_EXT_UNITs "YUY2"/"NV12" are the likely mode-switch surface; compare
+   against what the GOYOJO/InfiRay app sends if a USB capture is available.
+4. **Check the vendor app:** does GOYOJO / THG Start expose a "radiometric /
+   measure mode" that must be enabled before thgmini can see the plane?
+5. Once a live radiometric stream is restored: finish the **step-1 live smoke
+   check** (palette/invert/units), then proceed to **step 2** (measurement
+   tools, plan §A.1–A.7).
+
+**Gotchas (new this session):**
+
+- **The camera is dual-mode and is currently in UVC video mode.** thgmini has
+  **no mode-switch logic** — it assumes the camera is already radiometric. A
+  mode guard/switch is a candidate follow-up (see next steps).
+- **After boot, iface 1 is EBUSY for ~44 s** — don't conclude "camera broken"
+  from one early failed claim; wait and retry.
+- The `02 81` framing is the vendor *transfer* framing and appears in **both**
+  modes; the **payload** is what differs (gray plane vs video). Don't infer
+  radiometric from `02 81` alone.
+- `plane_of()`'s gray band (3000–7000, min>1000, max<7500) is a good
+  discriminator: video payload is full-range u16 (min ~0, max ~65535) and fails
+  it; radiometric passes.
+- **Never kill `UVCAssistant` / system processes** to free the device (freezes
+  the machine). `tools/boot_listener.py` is an ordinary user process — safe to
+  kill.
+- `devices.find()` / claim helpers need the `usb` package (not just
+  `usb.core`); `Endpoint` objects are not iterable; a direct
+  `GET_DESCRIPTOR(0x24)` on iface 1 stalls (pipe error) — read the whole config
+  descriptor via iface 0 instead.
+
+**How to verify:**
+
+```
+.venv/bin/python tests/test_offline.py     # expect: ALL OFFLINE TESTS PASS
+.venv/bin/python tests/test_thermal.py     # expect: ALL THERMAL TESTS PASS
+# boot capture (run first, then unplug/replug; wait >60 s after re-plug):
+.venv/bin/python tools/boot_listener.py 300
+```
+
+---
+
 ## 2026-12-22 — roadmap steps 0–1 implemented (branch `dev`)
 
 **Current focus:** implementation kickoff on new branch `dev` (cut from

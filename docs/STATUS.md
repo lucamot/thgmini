@@ -18,7 +18,8 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   temps go through `fmt_t`, math stays °C) + `white_hot`/`black_hot`/`arctic`
   palettes and palette inversion. New `tests/test_thermal.py` green.
   *Live GW192A smoke check still pending (render path verified offline on
-  synthetic frames).*
+  synthetic frames); blocked by the camera's UVC-video-mode enumeration — see
+  HANDOVER 2026-12-22 (late).*
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
@@ -46,7 +47,11 @@ as of 2026-12-22):
 - [x] **Step 0** — module refactor: `thermal.py`, `measure.py`, `scenes.py`,
       `radiometric_io.py` (plan §1). *Gate: D1 confirmed — done 2026-12-22.*
 - [x] **Step 1** — quick wins: °F/K units (C.7), extra palettes + inversion (C.1).
-      *Done 2026-12-22; live smoke check pending.*
+      *Done 2026-12-22; live smoke check **blocked** — the GW192A currently
+      enumerates in UVC **video** mode (YUY2/NV12), so `Live` gets no decodable
+      radiometric plane. Diagnosis + next steps in
+      [HANDOVER.md](HANDOVER.md) (2026-12-22 late entry). Diagnostic aid
+      `tools/boot_listener.py` added (uncommitted).*
 - [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
       results table, local params, presets (A.1–A.7). *Core value step.*
 - [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
