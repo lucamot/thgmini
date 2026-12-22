@@ -45,21 +45,61 @@ THG_LUT_B64 = (
 )
 
 
-def make_lut(name):
+def make_lut(name, invert=False):
+    """256x3 uint8 palette LUT.  Index 255 = hottest by convention.
+
+    `invert` returns the reversed ramp (lut[::-1]) so a cold-bright palette
+    can be flipped to hot-bright and vice versa (plan C.1).
+    """
     t = np.linspace(0.0, 1.0, 256)
     if name == 'thg':
         import base64
-        return np.frombuffer(base64.b64decode(THG_LUT_B64),
-                             np.uint8).reshape(256, 3).copy()
-    if name == 'grayscale':
-        rgb = np.stack([t, t, t], -1)
-    elif name == 'rainbow':
-        import colorsys
-        rgb = np.array([colorsys.hsv_to_rgb((1.0 - v) * 240 / 360.0, 1.0, 1.0)
-                        for v in t])
-    else:  # ironbow (vendor-like)
-        r = np.clip(1.5 - abs(4 * t - 3), 0, 1)
-        g = np.clip(1.5 - abs(4 * t - 2), 0, 1)
-        b = np.clip(1.5 - abs(4 * t - 1), 0, 1)
-        rgb = np.stack([r, g, b], -1)
-    return (rgb * 255).astype(np.uint8)
+        lut = np.frombuffer(base64.b64decode(THG_LUT_B64),
+                            np.uint8).reshape(256, 3).copy()
+    else:
+        if name == 'grayscale':
+            rgb = np.stack([t, t, t], -1)
+        elif name == 'rainbow':
+            import colorsys
+            rgb = np.array([colorsys.hsv_to_rgb((1.0 - v) * 240 / 360.0, 1.0, 1.0)
+                            for v in t])
+        elif name == 'white_hot':
+            # black -> warm white (hot = white)
+            rgb = np.stack([t, t ** 1.25, t ** 1.6], -1)
+        elif name == 'black_hot':
+            # warm white -> black (hot = black); exact inverse of white_hot
+            # (reversed ramp, not 1-t, so the floats match bit-for-bit)
+            w = t[::-1]
+            rgb = np.stack([w, w ** 1.25, w ** 1.6], -1)
+        elif name == 'arctic':
+            # deep blue -> cyan -> white (cold = blue)
+            rgb = np.stack([np.clip(1.2 * t - 0.2, 0, 1) ** 1.5 * 0.95,
+                            t ** 0.8 * 0.97 + 0.03,
+                            np.clip(0.25 + 0.75 * t, 0, 1)], -1)
+        else:  # ironbow (vendor-like)
+            r = np.clip(1.5 - abs(4 * t - 3), 0, 1)
+            g = np.clip(1.5 - abs(4 * t - 2), 0, 1)
+            b = np.clip(1.5 - abs(4 * t - 1), 0, 1)
+            rgb = np.stack([r, g, b], -1)
+        lut = (rgb * 255).astype(np.uint8)
+    return lut[::-1].copy() if invert else lut
+
+
+# ---------------------------------------------------------------- units
+# Internal temperature is always °C; conversion is display-only (C.7).
+UNITS = ('C', 'F', 'K')
+
+
+def to_unit(t_c, unit):
+    """°C value -> the same temperature expressed in `unit` (float)."""
+    if unit == 'F':
+        return t_c * 9.0 / 5.0 + 32.0
+    if unit == 'K':
+        return t_c + 273.15
+    return float(t_c)
+
+
+def fmt_t(t_c, unit='C', dec=1):
+    """Format a °C temperature for display, e.g. fmt_t(22.5, 'F') -> '72.5°F'."""
+    suffix = {'C': '°C', 'F': '°F', 'K': ' K'}[unit]
+    return f'{to_unit(t_c, unit):.{dec}f}{suffix}'

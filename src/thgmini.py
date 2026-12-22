@@ -30,7 +30,8 @@ from tkinter import ttk, filedialog
 
 # pure radiometry/palette logic lives in thermal.py (step 0 refactor, D1);
 # re-exported here so call sites and tests/test_offline.py keep working
-from thermal import FRAME, W, H, PLANE, MODELS, L_env, T4, make_lut, THG_LUT_B64
+from thermal import (FRAME, W, H, PLANE, MODELS, L_env, T4, make_lut,
+                     THG_LUT_B64, UNITS, fmt_t)
 
 UP = 5                 # preview upscale
 VIEW = W * UP          # 480
@@ -363,6 +364,8 @@ class App:
         ctl.grid(row=0, column=0, sticky='ns')
         self.calib = tk.StringVar(value='display')
         self.pal = tk.StringVar(value='thg')
+        self.inv = tk.BooleanVar(value=False)     # invert palette (C.1)
+        self.unit = tk.StringVar(value='C')       # display unit C|F|K (C.7)
         self.eps = tk.DoubleVar(value=0.91)
         self.ta = tk.DoubleVar(value=22.0528)
         self.refl = tk.DoubleVar(value=20.48)
@@ -415,7 +418,10 @@ class App:
         ibody, _ = self._section(ctl, 'Image', collapsed=True)
         ttk.Label(ibody, text='Palette').pack(anchor='w')
         ttk.Combobox(ibody, textvariable=self.pal, values=('thg', 'ironbow', 'rainbow',
-                      'grayscale'), state='readonly', width=10).pack(anchor='w')
+                      'grayscale', 'white_hot', 'black_hot', 'arctic'),
+                      state='readonly', width=12).pack(anchor='w')
+        ttk.Checkbutton(ibody, text='Invert palette',
+                        variable=self.inv).pack(anchor='w', pady=(2, 0))
         ttk.Checkbutton(ibody, text='IR enhance (app-style SR)',
                         variable=self.enh).pack(anchor='w', pady=(4, 0))
         ttk.Checkbutton(ibody, text='Mirror horizontal',
@@ -428,6 +434,9 @@ class App:
         self.rot_cb.set('0°')
         self.rot_cb.pack(anchor='w')
         self.rot_cb.bind('<<ComboboxSelected>>', self._rot_sel)
+        ttk.Label(ibody, text='Units').pack(anchor='w', pady=(4, 0))
+        ttk.Combobox(ibody, textvariable=self.unit, values=UNITS,
+                     state='readonly', width=4).pack(anchor='w')
         ttk.Checkbutton(ibody, text='Auto scale',
                         variable=self.autoscale).pack(anchor='w', pady=(4, 0))
         ttk.Checkbutton(ibody, text='Legend bar', variable=self.show_legend,
@@ -799,7 +808,8 @@ class App:
         cen = (W // 2, W // 2)
 
         idx = np.clip((T - lo) / max(hi - lo, 1e-6) * 255, 0, 255).astype(np.uint8)
-        rgb = make_lut(self.pal.get())[idx]
+        lut = make_lut(self.pal.get(), self.inv.get())
+        rgb = lut[idx]
         img = Image.fromarray(rgb)
         a = self.rot.get()
         if a == 90:
@@ -826,17 +836,18 @@ class App:
             img = img.resize((VIEW, VIEW), Image.NEAREST)
         d = ImageDraw.Draw(img)
 
-        # markers: crosshair + value label
-        self._marker(d, self._rot_pos(*i_max), f'{T[i_max]:.1f}°C', (255, 255, 0))
-        self._marker(d, self._rot_pos(*i_min), f'{T[i_min]:.1f}°C', (0, 255, 255))
-        self._marker(d, self._rot_pos(*cen), f'{T[cen]:.1f}°C', (255, 255, 255))
+        # markers: crosshair + value label (display-only unit conversion, C.7)
+        u = self.unit.get()
+        self._marker(d, self._rot_pos(*i_max), fmt_t(T[i_max], u), (255, 255, 0))
+        self._marker(d, self._rot_pos(*i_min), fmt_t(T[i_min], u), (0, 255, 255))
+        self._marker(d, self._rot_pos(*cen), fmt_t(T[cen], u), (255, 255, 255))
         if self.spot:
-            self._marker(d, self._rot_pos(*self.spot), f'{T[self.spot]:.1f}°C',
+            self._marker(d, self._rot_pos(*self.spot), fmt_t(T[self.spot], u),
                          (255, 0, 255))
 
         # OSD block top-left
-        lines = [f'Max {T[i_max]:5.1f}°C', f'Min {T[i_min]:5.1f}°C',
-                 f'Cen {T[cen]:5.1f}°C', f'Avg {T.mean():5.1f}°C']
+        lines = [f'Max {fmt_t(T[i_max], u)}', f'Min {fmt_t(T[i_min], u)}',
+                 f'Cen {fmt_t(T[cen], u)}', f'Avg {fmt_t(T.mean(), u)}']
         for k, ln in enumerate(lines):
             d.text((14, 12 + 18 * k), ln, fill=(255, 255, 255), font=self.font,
                    stroke_width=2, stroke_fill=(0, 0, 0))
@@ -862,7 +873,7 @@ class App:
         c = self.legend
         c.delete('all')
         h = VIEW
-        lut = make_lut(self.pal.get())                # index 255 = hot
+        lut = make_lut(self.pal.get(), self.inv.get())   # index 255 = hot
         ys = np.linspace(255, 0, h - 8).astype(int)   # hot at top
         strip = np.repeat(lut[ys][:, None, :], 24, axis=1)
         self.legend_img = ImageTk.PhotoImage(Image.fromarray(strip))
@@ -872,7 +883,8 @@ class App:
         while tv <= hi:
             y = 4 + (hi - tv) / (hi - lo) * (h - 8)
             c.create_line(30, y, 38, y, fill='black')
-            c.create_text(40, y, text=f'{tv:.0f}°C', anchor='w', fill='black')
+            c.create_text(40, y, text=fmt_t(tv, self.unit.get(), 0),
+                          anchor='w', fill='black')
             tv += step
 
 
