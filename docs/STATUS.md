@@ -1,0 +1,60 @@
+# thgmini — project status report
+
+**Last updated: 2026-12-22.** Living document — update whenever a milestone or
+roadmap step completes, starts, or changes scope (see [AGENTS.md](../AGENTS.md)).
+Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
+[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+
+## Done
+
+- **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
+  streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
+  UVC negotiation, frame resync, stream-health diagnostics.
+- **Radiometric calibration:** T⁴ radiance-balance model, `display`/`record`
+  layers, per-session anchoring, cross-scene certification (≤0.42 °C margin) —
+  see [TEMPERATURE.md](TEMPERATURE.md).
+- **GUI (live viewer):** raw-plane rendering ~12.5 fps, vendor `thg` palette +
+  ironbow/rainbow/grayscale, OSD Max/Min/Cen/Avg + crosshair spot, emissivity/
+  ambient/reflected controls, auto + manual scale, rotation/mirror, IR enhance,
+  legend bar, camera identity display, status LED/FPS.
+- **Capture:** JPG save, MP4 recording (ffmpeg pipe), configurable save
+  directory with persistence (`~/.thgmini.json`).
+- **Extensibility:** device-profile system (`src/devices.py`) + `probe_device.py`
+  for new models; offline self-tests (`tests/test_offline.py`).
+- **Planning (2026-12-22):** gap analysis vs. major thermal apps
+  ([GAP_ANALYSIS.md](GAP_ANALYSIS.md)), detailed implementation plan for groups
+  A/B/C/D/F ([IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)), desirable-path
+  roadmap ([ROADMAP.md](ROADMAP.md)), agent instructions ([AGENTS.md](../AGENTS.md)).
+
+## To do
+
+Implementation of the roadmap, in order (all **not started** as of 2026-12-22):
+
+- [ ] **Step 0** — module refactor: `thermal.py`, `measure.py`, `scenes.py`,
+      `radiometric_io.py` (plan §1). *Gate: D1 confirmed.*
+- [ ] **Step 1** — quick wins: °F/K units (C.7), extra palettes + inversion (C.1).
+- [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
+      results table, local params, presets (A.1–A.7). *Core value step.*
+- [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
+- [ ] **Step 4** — display toolset: Span & Level, threshold mode, isotherms,
+      histogram, scene presets (C.2–C.6).
+- [ ] **Step 5** — advanced radiometry: emissivity material table, atmospheric
+      τ + IR-window compensation (F). *Parallel track; regression-guarded.*
+- [ ] **Step 6** — capture & review: radiometric JPEG save, gallery, re-edit,
+      basic annotations, watermark (D.1–D.6). *Gate: D2 confirmed.*
+
+## To be done
+
+Deferred by decision or optional — not scheduled:
+
+- **Group E — reporting & data export** (CSV/JSON/Excel export, PDF reports,
+  temporal plots): deferred 2026-12-22.
+- **Group G — platform & device** (Windows validation, mobile app, full
+  settings persistence, i18n, firmware updates, more calibrated models):
+  deferred 2026-12-22. Only the minimal persistence needed by A/C/D/F is
+  included in those steps.
+- **Step 7 (optional stretch)** — radiometric-video sidecar `.npz`, time-lapse
+  (D.7–D.8): only after step 6; full radiometric video container out of scope.
+- **Pending decisions:** D2 radiometric format (embedded `APP2` segment vs.
+  sidecar `*.json`+`*.bin`) — confirm before step 6; D3 annotation scope
+  (basic) and D5 isotherm approach (numpy) assumed unless overridden.
