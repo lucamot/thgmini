@@ -1,6 +1,6 @@
 # thgmini — project status report
 
-**Last updated: 2026-12-22.** Living document — update whenever a milestone or
+**Last updated: 2026-12-23.** Living document — update whenever a milestone or
 roadmap step completes, starts, or changes scope (see [AGENTS.md](../AGENTS.md)).
 Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
@@ -85,12 +85,15 @@ as of 2026-12-22):
 
 **Active blocker (must clear before step-1 live smoke / step 2):**
 
-- [ ] **Implement GW192A mode switch + radiometric frame parser** (from radare2 findings):
-  1. Create `src/usb_protocol.py` — `ISUSBCommHead` pack/unpack, `build_thermometry_mode_set()`, `build_stream_encode_param()`, `parse_ifr_raw_pack_header()` (bit-packing + temp segment).
-  2. Extend `src/devices.py` — `set_thermometry_mode(dev, mode)` + `set_stream_encode_param(dev, params)` via pyusb `ctrl_transfer` on VC_EXT_UNIT (iface 0, unit 10): `bmRequestType=0x21`, `bRequest=0x01`, `wValue=(0x01<<8)`, `wIndex=(1<<8)|0x0a`.
-  3. Modify `src/thgmini.py` `Live._connect_direct` — send mode switch after claiming iface 1, before streaming.
-  4. Update `src/radiometric_io.py` — replace `strip_headers`/`plane_of` with `ifr_raw_pack_header` parser.
-  5. Test on live camera (re-plug, re-arm `tools/boot_listener.py` with >60 s patience).
+- [ ] **Implement GW192A mode switch + radiometric frame parser** — full
+      phased plan written 2026-12-23: **[MODE_SWITCH_PLAN.md](MODE_SWITCH_PLAN.md)**.
+      Phases: **0** close protocol unknowns via radare2 (CommHead layout,
+      selector value, XML payload, login-required?) → **1** `src/usb_protocol.py`
+      (pure, tested) → **2** `src/devices.py` ctrl_transfer helpers →
+      **3** `Live._set_mode` integration in `thgmini.py` (both connection
+      paths, fail-through, no regression) → **4** `ifr_raw_pack_header` frame
+      parser in `radiometric_io.py` → **5** live GW192A validation.
+      Work lands on branch `feat/mode-switch` (cut from `dev`).
 
 ## To be done
 

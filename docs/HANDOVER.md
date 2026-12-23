@@ -4,6 +4,47 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 — mode-switch implementation plan written
+
+**Current focus:** turn the recovered UVC/ISUSB protocol into shipped code.
+No code written yet — planning only this session.
+
+**What changed:** new **`docs/MODE_SWITCH_PLAN.md`** — the phased
+implementation plan for the GW192A mode switch + radiometric frame parser
+(Phase 0: radare2 to close the remaining unknowns — CommHead layout,
+UVC selector value, XML payload schema, login-mandatory?; Phase 1:
+`src/usb_protocol.py` pure module + `tests/test_usb_protocol.py`; Phase 2:
+`src/devices.py` `get/set_thermometry_mode` + `set_stream_encode_param`;
+Phase 3: `Live._set_mode` in `thgmini.py` wired into **both** connection
+paths with fail-through so nothing regresses; Phase 4: `ifr_raw_pack_header`
+parser in `radiometric_io.py`; Phase 5: live validation with
+`tools/boot_listener.py`). STATUS.md blocker section now links to the plan.
+
+**Tree state:** branch `dev` (2 docs commits ahead of origin); plan + doc
+updates uncommitted at time of writing. `tools/boot_listener.py` still
+untracked. Camera physically absent — Phase 0–4 are all doable offline.
+
+**Next steps (in order):**
+
+1. Cut `feat/mode-switch` from `dev`; commit this plan.
+2. **Phase 0:** radare2 pass on the anchors listed in the plan table
+   (`0x10224b64f` ConvertData, `0x102407310` Excute, `0x10223714c`
+   DoControlDataSyncDetached call site, `0x102239336` PackageSendData);
+   record recovered constants in `docs/CAMERA_PROTOCOL.md` or an appendix to
+   the plan.
+3. Phase 1: `src/usb_protocol.py` + tests (pure, no camera).
+4. Phases 2–4 offline; Phase 5 when the camera is back.
+
+**Gotchas:** all previous-session gotchas still apply (boot EBUSY ~44 s,
+camera dies on unplug, `02 81` framing in both modes, selector 0x01 is an
+*assumption* until Phase 0 confirms it, login/AES requirement unknown).
+
+**How to verify:** `.venv/bin/python tests/test_offline.py` +
+`tests/test_thermal.py` green (unchanged this session); new
+`tests/test_usb_protocol.py` once Phase 1 lands.
+
+---
+
 ## 2026-12-22 (radare2 disassembly session) — UVC/ISUSB wire protocol recovered; ready to implement mode switch
 
 **Current focus:** implement the GW192A mode switch (UVC video → radiometric) and the bit-packed radiometric frame parser in thgmini.
