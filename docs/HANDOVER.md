@@ -4,6 +4,26 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (branch tidy) — feature stack merged into dev; temp branches removed
+
+- Fast-forwarded **`dev`** to the full feature stack — history is fully linear
+  (`dev` → `feat/mode-switch` → `feat/measure-tools` → `feat/alarms`), so the
+  merge is conflict-free with **no merge commits**. `dev` is now at `a21f17e`,
+  which also carries Luca's parallel `added ir enhancement analysis` commit
+  (`docs/IR_ENHANCEMENT.md`).
+- Deleted the local temp branches `feat/mode-switch`, `feat/measure-tools`,
+  `feat/alarms` (all fully merged — `git branch -d` only removes merged tips).
+  Kept `main` (default branch) and `docs/feature-planning` (fully merged;
+  remove with `git branch -d docs/feature-planning` if not needed).
+- **Remote not touched** — no GitHub auth in this environment (`git ls-remote`
+  fails). Per local remote-tracking refs, `origin` already had everything up
+  to `bed285c` (`origin/feat/alarms`), but `origin/dev` was still at `4409068`
+  and origin lacks `a21f17e`. When convenient (and after verifying with
+  `git ls-remote origin`): `git push origin dev` then
+  `git push origin --delete feat/mode-switch feat/measure-tools feat/alarms`.
+- **Next:** roadmap step 4 — display toolset (C.2–C.6), as per the step-3
+  entry below. Working tree clean on `dev`.
+
 ## 2026-12-23 (step 3) — alarms (group B) implemented; step 3 DONE
 
 **Current focus:** roadmap step 3 — alarms B.1–B.4 on branch `feat/alarms`
