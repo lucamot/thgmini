@@ -34,6 +34,9 @@ from tkinter import ttk, filedialog
 # re-exported here so call sites and tests/test_offline.py keep working
 from thermal import (FRAME, W, H, PLANE, MODELS, L_env, T4, make_lut,
                      THG_LUT_B64, UNITS, fmt_t)
+# live frame decode lives in radiometric_io.py (mode-switch Phase 4); the names
+# are re-exported here so the read loop and tests/test_offline.py keep working
+from radiometric_io import strip_headers, plane_of, decode_frame
 
 UP = 5                 # preview upscale
 VIEW = W * UP          # 480
@@ -61,18 +64,8 @@ def open_recorder(path, fps=25, size=VIEW):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def strip_headers(fr):
-    return b''.join(fr[k * 1002 + 2:k * 1002 + 1002]
-                    for k in range(FRAME // 1002 + 1) if k * 1002 + 2 <= len(fr))
-
-
-def plane_of(pay):
-    if len(pay) < PLANE:
-        return None
-    g = np.frombuffer(pay[:PLANE], '<u2')
-    if 3000 < g.mean() < 7000 and g.min() > 1000 and g.max() < 7500:
-        return g.reshape(H, W)
-    return None
+# strip_headers / plane_of / decode_frame live in radiometric_io.py (mode-switch
+# Phase 4) and are imported at the top of this file; they used to be defined here.
 
 
 # ---------------------------------------------------------------- live capture
@@ -326,7 +319,7 @@ class Live:
             while len(buf) >= FRAME + 64:
                 hit = -1
                 for shift in range(0, 64, 2):          # resync on grid drift
-                    g = plane_of(strip_headers(bytes(buf[shift:shift + FRAME])))
+                    g = decode_frame(bytes(buf[shift:shift + FRAME]))
                     if g is not None:
                         hit = shift
                         break
