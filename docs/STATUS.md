@@ -31,6 +31,17 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   smoke) + `tools/live_tool_check.py` (real camera: 4 tool values match the
   OSD EMA plane exactly). All seven suites green; live GUI smoke 300 frames.
   See HANDOVER 2026-12-23 (step 2).
+- **Roadmap step 3 — alarms (2026-12-23, branch `feat/alarms`):** group
+  B.1–B.4 landed. `AlarmConfig.retrigger_s` (sustained-trip re-buzz interval,
+  caller-injected `now`, default 0 = pure edge); GUI **Alarms** section —
+  global beep toggle + re-buzz gap (persisted as `alarm_bell`/
+  `alarm_retrigger`), per-tool enable + ≥/≤ limit rows; feedback = beep on
+  rising edge, red/blue results-table tags + armed-limit alarm cell, camera
+  banner, alarm-coloured overlays/halo on canvas. New tests
+  (`test_alarm_retrigger`, `test_delta_alarm`); GUI smoke + live check
+  extended with alarm phases. All seven suites green; **live-verified on the
+  GW192A: fires on rising edge, re-buzzes while tripped, clears/re-arms**.
+  See HANDOVER 2026-12-23 (step 3).
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
@@ -106,9 +117,10 @@ as of 2026-12-22):
       model + GUI integration + `tests/test_measure.py`; live-verified against
       the OSD plane (`tools/live_tool_check.py`). See HANDOVER 2026-12-23
       (step 2).*
-- [ ] **Step 3** — alarms: above/below per tool, visual + beep (B). *`AlarmConfig`
-      + `check_alarms` already exist and are wired into `tick()`; this step
-      adds the per-tool threshold UI, beep, and visual alarm state.*
+- [x] **Step 3** — alarms: above/below per tool, visual + beep (B).
+      *Done 2026-12-23 (branch `feat/alarms`): `retrigger_s` re-buzz interval,
+      per-tool limit UI, beep + table tags + banner + canvas halo; live
+      fire/re-buzz/re-arm verified. See HANDOVER 2026-12-23 (step 3).*
 - [ ] **Step 4** — display toolset: Span & Level, threshold mode, isotherms,
       histogram, scene presets (C.2–C.6).
 - [ ] **Step 5** — advanced radiometry: emissivity material table, atmospheric
@@ -156,8 +168,8 @@ as of 2026-12-22):
       original plan is superseded for the mode switch; ISUSB remains mapped for
       other commands if ever needed.*
 
-      **Blocker cleared — step 2 (measurement tools) landed 2026-12-23;
-      step 3 (alarms) is next.**
+      **Blocker cleared — step 2 (measurement tools) and step 3 (alarms)
+      landed 2026-12-23; step 4 (display toolset, C.2–C.6) is next.**
 
 ## To be done
 

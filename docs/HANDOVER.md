@@ -4,6 +4,96 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (step 3) — alarms (group B) implemented; step 3 DONE
+
+**Current focus:** roadmap step 3 — alarms B.1–B.4 on branch `feat/alarms`
+(cut from `feat/measure-tools` @ `79d6755`).
+
+**What changed:** `src/measure.py`, `src/thgmini.py`, `tests/test_measure.py`,
+`tools/smoke_measure_gui.py`, `tools/live_tool_check.py` — commits `0af5111`
+(model+tests) + `fbdfeb9` (GUI+smoke), then this docs commit.
+
+- **`src/measure.py` (B.2):** `AlarmConfig` gains `retrigger_s` — with
+  `retrigger_s > 0` a sustained trip re-fires every `retrigger_s` seconds
+  ("keep alarming until it clears") and re-crossings inside that window are
+  muted; default `0` keeps the pure edge-triggered behaviour of step 2.
+  `update()`/`check_alarms()` take a caller-injected `now=` timestamp — the
+  pure model still never reads the clock, so all existing callers/tests stay
+  backward compatible.
+- **`src/thgmini.py` GUI integration (B.1/B.3):** left-panel **Alarms**
+  section (collapsible via the existing `_section` helper): global **Beep on
+  alarm** toggle + **re-buzz gap** spinbox, persisted to prefs as
+  `alarm_bell`/`alarm_retrigger` (unknown-key-preserving `_load_prefs`/`_save_prefs`
+  from step 2 carry them); the gap is synced onto every tool's `retrigger_s`
+  in `tick()` — one source of truth, no per-tool clock games. Plus one
+  compact row per tool (enable checkbox, ≥/≤ limit entries in °C, blank =
+  side off, garbage input reverts to the last valid value). Feedback channels:
+  `root.bell()` on rising edge/re-buzz (only when a tripped tool has
+  `alarm.beep`), results-table row tags (red = above, blue = below) + alarm
+  cell (`ALARM` while tripped, else the armed limit e.g. `≥30`), camera-
+  section warning banner listing tripped alarms (hidden when clear,
+  change-guarded), alarm-coloured tool overlays + halo ring on the canvas.
+  Alarm rows rebuild when the tool set changes (`_alarm_gen` bumped by
+  preset apply / clear-all); labels refresh cheaply every tick.
+- **Tests (B.4):** `tests/test_measure.py` +`test_alarm_retrigger` (rate
+  limiting, sustained re-buzz, muted re-crossing inside the gap) and
+  +`test_delta_alarm` (delta alarm triggers on the Δ value only); the preset
+  round-trip now covers `retrigger_s` (via `asdict`).
+- **Smoke tools:** `tools/smoke_measure_gui.py` gained a deterministic
+  alarm-UI phase — `root.after`/`root.bell` patched, EMA bypassed, synthetic
+  cold/hot frames driven through the real `tick()`: rows built per tool,
+  armed-limit cell, beep-once-per-trip, sustained no-re-buzz, banner show/
+  hide, cooldown-muted re-crossing, row-widget edits (incl. invalid revert),
+  global beep toggle, below-side blue tags/fg, prefs persistence. `tools/
+  live_tool_check.py` gained a real-camera alarm phase (fire on rising edge,
+  sustained re-buzz at gap 1.5 s, clear/re-arm).
+
+**Verification:** all **seven** suites green (`test_offline`, `test_thermal`,
+`test_measure`, `test_usb_protocol`, `test_devices_mode`, `test_set_mode`,
+`test_radiometric_io`); `tools/smoke_measure_gui.py` → `GUI SMOKE PASS`;
+`tools/live_tool_check.py` → `LIVE TOOL CHECK PASS` on the real GW192A —
+alarm fired on rising edge (beep + red tag + banner), re-buzzed 1× in 2.4 s
+(gap 1.5 s), cleared above the limit and re-fired below it (tool values
+unchanged: spot=27.26 box=25.49 delta=+1.77 hot=34.93). Step-3 exit
+criterion met: **edge-triggered alarm fires/re-arms, tests green**.
+
+**Tree state:** branch `feat/alarms`; commits this session: `0af5111`
+(measure.py retrigger + tests), `fbdfeb9` (GUI alarm integration + smoke
+extensions), then this docs commit. Working tree clean after the docs commit.
+Not pushed. Note: `docs/IR_ENHANCEMENT.md` (vendor RE research note) was
+found **staged from an earlier session**; it is unrelated to step 3, so it was
+unstaged and left untracked — commit or discard it deliberately.
+
+**Next steps (in order):**
+
+1. **Roadmap step 4 — display toolset (group C):** Span & Level, threshold
+   mode, isotherms, histogram, scene presets (C.2–C.6). The Alarms section
+   pattern (collapsible `_section` + compact rows) is the template for the
+   new Display controls; note `ctl` is a plain non-scrollable frame — keep
+   new panels compact.
+2. Optional: interactive human pass on palette/invert/units in the live GUI
+   (closes the step-1 polish guardrail).
+3. Settle decision **D2** (radiometric file format) before step 6.
+4. Non-blocking group-F follow-up: is the 38484-state raw gray region a
+   second usable frame (→ double fps)?
+
+**Gotchas (this session):**
+
+- `ttk.Label` does **not** accept `-fg` (only `tk.Label` does) — the gray
+  hint label in the Alarms section uses `tk.Label`; same for any future
+  coloured tk-widget text (the alarm banner `alarm_lbl` is `tk.Label`).
+- The `edit` tool rejects overlapping blocks in one call; the alarm table
+  helpers (`_alarm_cell`/`_alarm_lim`/`_update_alarm_banner`) live in the big
+  block inserted after `Clear all tools` — don't re-add them near
+  `_fmt_table_val`.
+- Smoke-test determinism: patch `app.root.after = lambda ms, fn=None: None`
+  and drive `app.tick()` manually; set `app.ema = None` before each render to
+  bypass EMA smoothing; build synthetic gray with the **app's own**
+  `L_env(ta, refl, eps)` (defaults 22.0528/20.48/0.91) so T⁴ round-trips
+  within u16 quantization (~0.2 °C).
+- `_apply_preset`/`_clear_tools` replace the tool set → bump `_alarm_gen` so
+  the per-tool alarm rows rebuild (the row sig is `(ids, gen)`).
+
 ## 2026-12-23 (step 2) — measurement tools (group A) implemented; step 2 DONE
 
 **Current focus:** roadmap step 2 — measurement tools A.1–A.7 on branch
