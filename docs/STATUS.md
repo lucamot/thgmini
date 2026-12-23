@@ -20,6 +20,17 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   *Live GW192A smoke check still pending (render path verified offline on
   synthetic frames); blocked by the camera's UVC-video-mode enumeration — see
   HANDOVER 2026-12-22 (late).*
+- **Roadmap step 2 — measurement tools (2026-12-23, branch
+  `feat/measure-tools`):** group A.1–A.7 landed. Pure `src/measure.py`
+  model (spot/box/line/delta/hot/cold tools, sensor-coordinate geometry via
+  `map_pos`/`unmap_pos`, per-tool eps/ta/refl overrides = A.6, JSON presets =
+  A.7, `AlarmConfig`/`check_alarms` pre-wired for step 3); GUI Tools panel +
+  canvas drag interaction + results table with alarm column + preset
+  save/apply/delete; `thermal.fmt_dt` for ΔT formatting. New
+  `tests/test_measure.py` + `tools/smoke_measure_gui.py` (synthetic GUI
+  smoke) + `tools/live_tool_check.py` (real camera: 4 tool values match the
+  OSD EMA plane exactly). All seven suites green; live GUI smoke 300 frames.
+  See HANDOVER 2026-12-23 (step 2).
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
@@ -89,10 +100,15 @@ as of 2026-12-22):
       ≈ 12.5 fps sustained** (was ~7.3 s/frame), temp mean 22.80 °C, sanity OK.
       The live stride is state-dependent (19242 B or 38484 B observed); the
       scanner learns it from the wire.*
-- [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
+- [x] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
       results table, local params, presets (A.1–A.7). *Core value step.
-      **Unblocked as of 2026-12-23** (Phase 5 + read-loop fix landed).*
-- [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
+      **Done 2026-12-23** (branch `feat/measure-tools`): pure `measure.py`
+      model + GUI integration + `tests/test_measure.py`; live-verified against
+      the OSD plane (`tools/live_tool_check.py`). See HANDOVER 2026-12-23
+      (step 2).*
+- [ ] **Step 3** — alarms: above/below per tool, visual + beep (B). *`AlarmConfig`
+      + `check_alarms` already exist and are wired into `tick()`; this step
+      adds the per-tool threshold UI, beep, and visual alarm state.*
 - [ ] **Step 4** — display toolset: Span & Level, threshold mode, isotherms,
       histogram, scene presets (C.2–C.6).
 - [ ] **Step 5** — advanced radiometry: emissivity material table, atmospheric
@@ -140,7 +156,8 @@ as of 2026-12-22):
       original plan is superseded for the mode switch; ISUSB remains mapped for
       other commands if ever needed.*
 
-      **Blocker cleared — step 2 (measurement tools) is unblocked.**
+      **Blocker cleared — step 2 (measurement tools) landed 2026-12-23;
+      step 3 (alarms) is next.**
 
 ## To be done
 

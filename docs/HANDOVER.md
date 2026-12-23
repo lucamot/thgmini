@@ -4,6 +4,109 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (step 2) — measurement tools (group A) implemented; step 2 DONE
+
+**Current focus:** roadmap step 2 — measurement tools A.1–A.7 on branch
+`feat/measure-tools` (cut from `feat/mode-switch` @ `e920f87`).
+
+**What changed:** `src/measure.py`, `src/thermal.py`, `src/thgmini.py`,
+`tests/test_measure.py`, `tests/test_thermal.py`, `tools/smoke_measure_gui.py`,
+`tools/live_tool_check.py` — commits `a05c908` + `d2b541a`.
+
+- **`src/measure.py` (new, pure — no tkinter/numpy/camera):** the measurement
+  model.  `map_pos`/`unmap_pos` (pure copies of the GUI `_rot_pos`/`_unrot_pos`,
+  exact inverses — the GUI now delegates to them), `Tool` (kind spot/box/line/
+  delta/hot/cold; geometry in **sensor coordinates**; optional per-tool
+  eps/ta/refl override = A.6; `has_local()`), `ToolValue` (t + min/max/avg +
+  area), `AlarmConfig` (above/below threshold + edge/latch/beep state — the
+  step-3 alarm hook, already exercised offline), `MeasurementManager` (add/
+  remove/move/resize, `set_local`, `values(T, gray, params)` → `{id:
+  ToolValue}`, `check_alarms`, presets `to_dict`/`from_dict` = A.7, raises
+  `ValueError` on corrupt preset data).  Values read the **EMA-smoothed °C
+  plane** the OSD markers use (same array as the display); a tool with a local
+  override is recomputed from raw gray via `L_env`/`T4` imported from
+  `thermal` (no duplication of the radiometric math).
+- **`src/thermal.py`:** added `fmt_dt(dt_c, unit, dec)` — signed ΔT formatter
+  (factor-only scaling: 1 °C = 1 K, 1 °C = 1.8 °F; no offset).
+- **`src/thgmini.py` GUI integration:** left-panel **Tools** section (Select/
+  Spot/Box/Line + Hot/Cold/Δ modes, preset Save/Apply/Delete), canvas
+  press/motion/release bindings, results table with an **alarm** column,
+  `_set_tool_mode`/`_motion`/`_release`/`_disp`/`_refresh_table` handlers,
+  tool overlays in `render()` (hot/cold replace the static Max/Min markers),
+  `tick()` advances `mgr.check_alarms(self.tool_vals)` + refreshes the table
+  every frame.  `_load_prefs`/`_save_prefs` refactored to preserve unknown
+  keys (e.g. `tool_presets`) across saves.  Degenerate-draw rules: plain
+  click → default 8×8 box; zero-length line → removed.
+- **Tests:** new `tests/test_measure.py` (standalone, offline): transform
+  round-trips over all rot/mirror combos, tool CRUD, move clamping, box
+  invariance under rotation, spot/box/line/delta values on a synthetic °C
+  plane, hot/cold track + re-anchor, A.6 local overrides (+clearing), alarm
+  thresholds/one-rising-edge-per-trip, A.7 preset JSON round-trip,
+  `from_dict` corruption handling.  `tests/test_thermal.py` +`fmt_dt` cases.
+- **Tools (reusable verification aids, committed):**
+  `tools/smoke_measure_gui.py` — synthetic-frame GUI smoke (no camera): click/
+  drag creation, rotation invariance, render with all tool kinds, table sync,
+  preset round-trip, alarm cell.  `tools/live_tool_check.py` — real-camera
+  check: connects the GW192A, places 4 tools via the real click path, verifies
+  every value against `app.ema` **exactly** (the plane the OSD reads), plus a
+  90°-rotation render pass.
+
+**Verification:** all **seven** suites green (`test_offline`, `test_thermal`,
+`test_measure`, `test_usb_protocol`, `test_devices_mode`, `test_set_mode`,
+`test_radiometric_io`); `tools/smoke_measure_gui.py` → `GUI SMOKE PASS`;
+`tools/live_tool_check.py` → `LIVE TOOL CHECK PASS` on the real camera
+(spot/box/delta/hot values == OSD plane to 1e-9; e.g. spot=27.11 box=24.09
+delta=+3.02 hot=34.41); GUI `--arm` smoke: 300 frames streamed, EXIT=0.
+Step-2 exit criteria met: ≥2 tools live ✓, values match OSD ✓, presets
+round-trip ✓.
+
+**Tree state:** branch `feat/measure-tools`; commits this session:
+`a05c908` (measure.py model + thermal.fmt_dt + tests), `d2b541a` (GUI
+integration + tools/ smoke scripts), then this docs commit.  Working tree
+clean after the docs commit.  Not pushed.
+
+**Next steps (in order):**
+
+1. **Roadmap step 3 — alarms (group B):** edge-triggered above/below per tool
+   + visual + beep.  `AlarmConfig` + `check_alarms` already exist and are
+   wired into `tick()`; step 3 adds the GUI controls (per-tool threshold
+   inputs in the table), the beep, and the visual alarm state.
+2. Optional: interactive human pass on palette/invert/units in the live GUI
+   (closes the step-1 polish guardrail).
+3. Settle decision **D2** (radiometric file format) before step 6.
+4. Non-blocking group-F follow-up: is the 38484-state raw gray region a
+   second usable frame (→ double fps)?
+
+**Gotchas (this session):**
+
+- **Tool values are exact against `app.ema`**, not a raw `T4(gray)`
+  recomputation — the EMA smoothing makes them differ by ~0.03 °C on a live
+  frame.  `tools/live_tool_check.py` compares against `app.ema` for that
+  reason.  If you change the EMA blend, tool values change with it.
+- In fake canvas events, **`ev.x` is the column axis** (`ev_of(row, col) =
+  Ev(col*UP+2, row*UP+2)`); getting this backwards puts a "box" reference
+  click outside the box.
+- `_apply_preset` **replaces `app.mgr`** — re-fetch tool references by kind
+  afterwards (the smoke test does).
+- Local eps override only bites when `ta ≠ refl` (both feed `L_env`).
+- u16 gray ⇒ T⁴ round-trip error ≈0.2 °C — tolerance ~0.5 in GUI smokes.
+- `measure.py` stays pure: radiometric params are passed in by the caller,
+  never read from GUI globals; no tkinter/numpy imports.
+
+**How to verify:**
+```
+.venv/bin/python tests/test_offline.py       # expect ALL OFFLINE TESTS PASS
+.venv/bin/python tests/test_thermal.py
+.venv/bin/python tests/test_measure.py       # expect ALL MEASURE TESTS PASS
+.venv/bin/python tests/test_usb_protocol.py
+.venv/bin/python tests/test_devices_mode.py
+.venv/bin/python tests/test_set_mode.py
+.venv/bin/python tests/test_radiometric_io.py
+.venv/bin/python tools/smoke_measure_gui.py  # expect GUI SMOKE PASS
+# live (camera connected):
+.venv/bin/python tools/live_tool_check.py    # expect LIVE TOOL CHECK PASS
+```
+
 ## 2026-12-23 (Phase 5 fix) — stride-agnostic FrameScanner read loop; Phase 5 CLEARED
 
 **What changed:** `src/radiometric_io.py` (`FrameScanner`), `src/thgmini.py`
