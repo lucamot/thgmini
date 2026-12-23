@@ -54,6 +54,12 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
     stays in **UVC video** (YUY2/NV12) → `plane_of()` rejects payload. Even in
     radiometric mode, thgmini's frame parser assumption is wrong (bit-packed,
     not plain u16).
+- **Radare2 disassembly (2026-12-22) — UVC/ISUSB wire protocol recovered:**
+  - **VC_EXT_UNIT** (iface 0): Unit ID 10 (0x0a), GUID `41769ea2-04de-e347-8b2b-f4341aff003b`.
+  - **UVC control transfer params** (from `DoControlDataSyncDetached` log):
+    `byRequestType`, `byRequest` (SET_CUR=0x01/GET_CUR=0x81), `wValue=(selector<<8)`, `Sub-function` (Unit ID in low byte), `wIndex=(iface<<8)|unit`.
+  - **ISUSB `CommHead`**: `wHeadLen, byHeadVersion, dwLength, dwCommand, dwDataLen, dwUserID, dwSessionID, byNumOfTransData`; `dwCommand` = tagUSB_* cmd ID.
+  - **Login handshake**: `INTER_AES_KEY_REQ` → `INTER_LOGIN_INFO` → `INTER_ENCRYPT_AND_CHKSUM`.
 
 ## To do
 
@@ -79,19 +85,12 @@ as of 2026-12-22):
 
 **Active blocker (must clear before step-1 live smoke / step 2):**
 
-- [ ] **Recover exact UVC control bytes for mode switch** (disassembly):
-  - `ConvertData<USB_THERMOMETRY_MODE>` at `0x10224b65f` → trace to
-    `CUsbDriverLibusb::DoControlDataSyncDetached` for `byRequestType`/`byRequest`/
-    `wValue`/`Sub-function`/`wIndex`/`dwDataLen`.
-  - Mangled `CUsbCommandConfig<2033>` at `0x102407310` → ISUSB `dwCommand`.
-  - `CUsbProtocolISUSB::PackageSendData`/`CheckHeadValid` → `CommHead` struct,
-    login (`INTER_AES_KEY_REQ`), AES handshake.
-  - **Tool:** radare2 (REA/Ghidra timed out on 98 MB binary). Anchors confirmed.
-
-- [ ] **Implement ISUSB mode-switch + `ifr_raw_pack_header` parser** in
-  `src/devices.py` / `src/usb_protocol.py` / `src/radiometric_io.py`.
-
-- [ ] **Test on live camera** (re-plug, re-arm `tools/boot_listener.py` with >60 s).
+- [ ] **Implement GW192A mode switch + radiometric frame parser** (from radare2 findings):
+  1. Create `src/usb_protocol.py` — `ISUSBCommHead` pack/unpack, `build_thermometry_mode_set()`, `build_stream_encode_param()`, `parse_ifr_raw_pack_header()` (bit-packing + temp segment).
+  2. Extend `src/devices.py` — `set_thermometry_mode(dev, mode)` + `set_stream_encode_param(dev, params)` via pyusb `ctrl_transfer` on VC_EXT_UNIT (iface 0, unit 10): `bmRequestType=0x21`, `bRequest=0x01`, `wValue=(0x01<<8)`, `wIndex=(1<<8)|0x0a`.
+  3. Modify `src/thgmini.py` `Live._connect_direct` — send mode switch after claiming iface 1, before streaming.
+  4. Update `src/radiometric_io.py` — replace `strip_headers`/`plane_of` with `ifr_raw_pack_header` parser.
+  5. Test on live camera (re-plug, re-arm `tools/boot_listener.py` with >60 s patience).
 
 ## To be done
 

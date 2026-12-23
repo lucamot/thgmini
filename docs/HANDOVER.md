@@ -4,6 +4,71 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-22 (radare2 disassembly session) — UVC/ISUSB wire protocol recovered; ready to implement mode switch
+
+**Current focus:** implement the GW192A mode switch (UVC video → radiometric) and the bit-packed radiometric frame parser in thgmini.
+
+**Radare2 disassembly findings (this session):**
+
+*UVC control surface (VC_EXT_UNIT):*
+- Extension Unit descriptor at iface 0: `bUnitID=0x0a` (10), GUID `41769ea2-04de-e347-8b2b-f4341aff003b`, `bNumControls=1`, `bControlSize=3`, `bmControls=0x000000`.
+- This is the **vendor-specific control unit** — mode switches go here via `SET_CUR`/`GET_CUR` on the extension unit.
+
+*`CUsbDriverLibuvc::DoControlDataSyncDetached` log format (at 0x10223714c):*
+```
+"CUsbDriverLibuvc::DoControlDataSyncDetached[%s] byRequestType[0x%02x], byRequest[0x%02x], wValue[0x%04x], Sub-function[0x%02x], wIndex[0x%04x], dwDataLen[%d], iLen[%d], Data[0x%02x...]"
+```
+→ The UVC control transfer uses: `byRequestType`, `byRequest` (SET_CUR=0x01/GET_CUR=0x81), `wValue=(ControlSelector<<8)`, `Sub-function` (low byte of wIndex), `wIndex=(Interface<<8)|UnitID`.
+
+*ISUSB `CommHead` (from `CUsbProtocolISUSB::PackageSendData` at 0x102239336):*
+```
+CommHead{ wHeadLen, byHeadVersion, dwLength, dwCommand, dwDataLen, dwUserID, dwSessionID, byNumOfTransData }
+```
+- `dwCommand` = the `tagUSB_*` command ID (2033 for THERMOMETRY_MODE set).
+- Login handshake: `INTER_AES_KEY_REQ` → `INTER_LOGIN_INFO` → `INTER_ENCRYPT_AND_CHKSUM`.
+
+*Mode-switch command IDs (from typeinfo/vtable at 0x102407200+):*
+- **2032/2033**: `USB_THERMOMETRY_MODE` (get/set) — video ↔ radiometric
+- **2129/2130**: `THERMOMETRY_STREAM_ENCODE_PARAM` — `stream_with_raw`, `image_mode`, `temp_range_idx`, `raw_upload_interval`
+- 2030/2031: `THERMOMETRY_BASIC_PARAM`
+- 2034/2035: `THERMOMETRY_REGIONS`
+- 2011: `SYSTEM_DEVICE_INFO`
+
+*`ConvertData<USB_THERMOMETRY_MODE>` serializer (at 0x10224b64f):*
+- Serializes the mode payload to XML (TinyXML) → sent via ISUSB `CommHead` + UVC control transfer on VC_EXT_UNIT.
+
+*Radiometric frame format (confirmed):*
+- `Raw Data Info Header` (`IMAGE_RAW_DATA_MAGIC_HEAD`) → `ifr_raw_pack_header{w,h,headerSize,totalLen,rawTotLen,tmDataLen,gainVal,occupyBits,validBits,...}` → **bit-packed** raw (`occupyBits`/`validBits`) + **separate temperature segment** (`tmDataLen`) + `gainVal` → possibly compressed (`unCompress`/`BareBlock`).
+
+**Implementation plan (next steps, in order):**
+
+1. **Create `src/usb_protocol.py`** — pure Python module (no tkinter/USB):
+   - `ISUSBCommHead` dataclass + `pack()`/`unpack()` (little-endian).
+   - `build_thermometry_mode_set(mode: int)` → returns (ISUSB payload bytes, UVC control params).
+   - `build_stream_encode_param(stream_with_raw=1, image_mode=..., temp_range_idx=..., raw_upload_interval=...)`.
+   - `parse_ifr_raw_pack_header(buf: bytes)` → `IfrRawPackHeader` with bit-packing decode + temperature segment extraction.
+
+2. **Extend `src/devices.py`** — add `set_thermometry_mode(dev, mode)` and `set_stream_encode_param(dev, params)` using pyusb `ctrl_transfer` on the VC_EXT_UNIT (interface 0, unit 10):
+   - `bmRequestType=0x21` (Class|Interface|Out), `bRequest=0x01` (SET_CUR), `wValue=(selector<<8)`, `wIndex=(1<<8)|0x0a`, `data=ISUSB_payload`.
+   - Selector for THERMOMETRY_MODE: likely 0x01 (first control in extension unit).
+
+3. **Modify `src/thgmini.py` `Live._connect_direct` / `_negotiate`**:
+   - After claiming iface 1, call `set_thermometry_mode(dev, RADIOMETRIC_MODE=1)` + `set_stream_encode_param(...)`.
+   - Verify stream changes from ~346 KB/s (video) to ~846 KB/s (radiometric) and `plane_of()` passes.
+
+4. **Update `src/radiometric_io.py`** with `ifr_raw_pack_header` parser; replace `strip_headers`/`plane_of` logic.
+
+5. **Test on live camera** (re-plug, re-arm `tools/boot_listener.py` with >60 s patience).
+
+**Tree state:** branch `dev`, no product code changes yet. Strings artifacts at `/tmp/main.strings` etc. `tools/boot_listener.py` untracked. Camera physically absent.
+
+**Gotchas:**
+- The camera boots in UVC video mode; mode switch **must** be sent before streaming.
+- `uvcvideo` binds iface 0 — but we only need iface 1 for bulk IN; control transfers on iface 0 (VC_EXT_UNIT) should work even with `uvcvideo` bound.
+- `DoControlDataSyncDetached` "Sub-function" = low byte of `wIndex` — for VC_EXT_UNIT this is the Unit ID (0x0a).
+- Radiometric frames are **not** a plain u16 plane — bit-packing + temp segment must be decoded.
+- Camera dies on USB unplug (no battery).
+
 ## 2026-12-22 (RE + disassembly decision) — RE complete at strings level; pivoting to radare2 disassembly for exact wire bytes
 
 **Current focus:** finish the protocol implementation by recovering the **exact UVC control-transfer bytes** and ISUSB login/handshake sequence needed to switch the GW192A into radiometric mode and parse its bit-packed frames.
