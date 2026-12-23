@@ -107,9 +107,12 @@ as of 2026-12-22):
       (2026-12-23, `e60e251`):** `Live._set_mode` in `thgmini.py` (replaces the
       buggy `_negotiate`; wired into `_run` for both connection paths;
       fail-through; mock-tested in `tests/test_set_mode.py`; live-validated).
-      Remaining: **4** `radiometric_io.decode_frame` (strip-header → plane →
-      T4) → **5** live GW192A end-to-end validation. Work on branch
-      `feat/mode-switch`.
+      **Phase 4 done (2026-12-23, `7ec7f9f`):** `radiometric_io.decode_frame()`
+      — live-verified strip-header → 96×96 `<u2` plane decode (the plan's
+      `ifr_raw_pack_header` bit-packing hypothesis is **disproved** by live
+      capture); re-exported from `thgmini.py`, read loop uses it; new
+      `tests/test_radiometric_io.py`.  Remaining: **5** live GW192A end-to-end
+      validation. Work on branch `feat/mode-switch`.
       *Note: the radare2/ISUSB path in the original plan is superseded for the
       mode switch; ISUSB remains mapped for other commands if ever needed.*
 

@@ -4,6 +4,42 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (Phase 4) — radiometric_io.decode_frame() live frame decoder
+
+**What changed:** `src/radiometric_io.py` + `src/thgmini.py` +
+`tests/test_radiometric_io.py` (new), commit `7ec7f9f`.
+
+- Added pure `decode_frame(chunk)` to `radiometric_io.py` — decodes one raw
+  ep-0x81 bulk chunk into a 96×96 u16 gray plane, or `None` if it is not a
+  valid radiometric frame (**never raises**).  `strip_headers` / `plane_of`
+  moved here (byte-identical) and exposed, so the read loop can resync and the
+  gray band remains the fallback discriminator.
+- **The plan's `ifr_raw_pack_header` bit-packing hypothesis is disproved by
+  live capture:** the real GW192A radiometric stream is a plain `<u2` plane once
+  the 2-B `02 81` header every 1002 B is stripped (plane = first 18432 B of the
+  stripped payload).  Verified on a real captured frame (gray mean ≈5370,
+  range 5292–5878; T4 mean 22.69 °C, min 20.5 / max 35.9).  The module
+  docstring records the deviation from `MODE_SWITCH_PLAN.md`.  *(Nuance: the
+  bit-packed `ifr_raw_pack_header` from RE is the vendor app's ISUSB raw-upload
+  format — a different path; thgmini's UVC bulk capture is the plain plane.)*
+- `thgmini.py` now imports/re-exports `strip_headers` / `plane_of` /
+  `decode_frame` from `radiometric_io` (local defs removed); the read loop
+  calls `decode_frame(bytes(buf[shift:shift+FRAME]))` — behaviour identical.
+  `tests/test_offline.py` untouched and still green (re-exports preserved).
+- `tests/test_radiometric_io.py`: synthetic frames built on the live wire
+  layout (header `02 81`, 67×1002-B blocks + 590-B partial tail) → decode →
+  exact plane round-trip; consistency with the `strip_headers`→`plane_of`
+  pipeline; wire-layout / partial-tail length; video-mode (out-of-band) →
+  `None`; empty/truncated → `None`; all-zero → `None`; no raise on garbage.
+  All green (+ full six-suite regression).
+
+**Live-validated:** the decode path is verified against a real captured frame
+(above).  The full live end-to-end (mode switch → stream → decode → render) is
+Phase 5.
+
+**Next:** Phase 5 — live end-to-end validation on the GW192A (thgmini, or
+`tools/boot_listener.py 300`; patience >60 s for the post-boot EBUSY).
+
 ## 2026-12-23 (Phase 3) — Live._set_mode wired into the connection flow
 
 **What changed:** `src/thgmini.py` + `tests/test_set_mode.py`, commit `e60e251`.
