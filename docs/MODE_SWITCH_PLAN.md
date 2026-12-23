@@ -1,5 +1,18 @@
 # MODE_SWITCH_PLAN — GW192A video → radiometric mode switch + frame parser
 
+> **⚠️ UPDATE 2026-12-23 (empirical probing):** Phase 0 was done **empirically
+> on the live camera** instead of via radare2, and the plan's core assumption is
+> **superseded**. The mode switch is a **plain UVC probe-blob control**
+> (`wIndex=1`, mode in blob bytes [2:4]: `01 03`=radiometric / `02 02`=video;
+> read `GET_CUR(0xA1,0x81,0x0100,1,48)`, set read-modify-write
+> `SET_CUR(0x21,0x01,0x0100,1,blob)`) — **not** ISUSB `CommHead`/2033, and
+> **no login/AES**. The handover's `wIndex=(1<<8)|0x0a` addressing returns
+> `Entity not found`. Phases 1–5 below still apply but should be re-read against
+> the simpler mechanism; see **HANDOVER.md 2026-12-23 (empirical probing)** and
+> **USB_PROTOCOL_RE.md §Empirical live-device findings**. The ISUSB/login/
+> radare2 content is retained for reference (other commands) but is **out of
+> scope** for the mode switch.
+
 **Created 2026-12-23.** Implementation plan for clearing the project's active
 blocker: the GW192A enumerates in **UVC video** mode, thgmini never sends the
 vendor mode command, so `Live` decodes 0 frames. All protocol findings come

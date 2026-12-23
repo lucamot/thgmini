@@ -60,6 +60,17 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
     `byRequestType`, `byRequest` (SET_CUR=0x01/GET_CUR=0x81), `wValue=(selector<<8)`, `Sub-function` (Unit ID in low byte), `wIndex=(iface<<8)|unit`.
   - **ISUSB `CommHead`**: `wHeadLen, byHeadVersion, dwLength, dwCommand, dwDataLen, dwUserID, dwSessionID, byNumOfTransData`; `dwCommand` = tagUSB_* cmd ID.
   - **Login handshake**: `INTER_AES_KEY_REQ` → `INTER_LOGIN_INFO` → `INTER_ENCRYPT_AND_CHKSUM`.
+- **Phase 0 empirical probing — mode-switch mechanism found (2026-12-23, branch
+  `feat/mode-switch`):** on the live GW192A the video↔radiometric switch is a
+  **plain UVC control transfer, not ISUSB/login/AES**. A 34-byte "probe blob" on
+  a UVC extension unit (`wIndex=1`, selector in `wValue` high byte) carries the
+  mode in **bytes [2:4]** (`01 03`=radiometric, `02 02`=video); read via
+  `GET_CUR(0xA1,0x81,0x0100,1,48)`, set via read-modify-write
+  `SET_CUR(0x21,0x01,0x0100,1,blob)`. Radiometric direction is clean and decodes
+  through `T4`/`L_env` to real temps (verified 22.4 °C). Video direction
+  re-enumerates the device. The handover's `wIndex=(1<<8)|0x0a` addressing and
+  "ISUSB 2033" assumption are corrected (see HANDOVER 2026-12-23 empirical).
+  No product code yet; `tools/probe_mode.py` added.
 
 ## To do
 
@@ -85,15 +96,18 @@ as of 2026-12-22):
 
 **Active blocker (must clear before step-1 live smoke / step 2):**
 
-- [ ] **Implement GW192A mode switch + radiometric frame parser** — full
-      phased plan written 2026-12-23: **[MODE_SWITCH_PLAN.md](MODE_SWITCH_PLAN.md)**.
-      Phases: **0** close protocol unknowns via radare2 (CommHead layout,
-      selector value, XML payload, login-required?) → **1** `src/usb_protocol.py`
-      (pure, tested) → **2** `src/devices.py` ctrl_transfer helpers →
-      **3** `Live._set_mode` integration in `thgmini.py` (both connection
-      paths, fail-through, no regression) → **4** `ifr_raw_pack_header` frame
-      parser in `radiometric_io.py` → **5** live GW192A validation.
-      Work lands on branch `feat/mode-switch` (cut from `dev`).
+- [~] **Implement GW192A mode switch + radiometric frame parser** — phased plan:
+      **[MODE_SWITCH_PLAN.md](MODE_SWITCH_PLAN.md)**. **Phase 0 (mechanism) is
+      now resolved empirically (2026-12-23):** the mode switch is a plain UVC
+      probe-blob control (`wIndex=1`, mode in blob bytes [2:4]) — **not** ISUSB/
+      login/AES (see HANDOVER 2026-12-23 empirical + USB_PROTOCOL_RE.md).
+      Remaining: **1** `src/usb_protocol.py` (probe-blob mode parse/build, pure +
+      tested) → **2** `src/devices.py` `get/set_thermometry_mode` → **3**
+      `Live._set_mode` in `thgmini.py` (both connection paths, fail-through, no
+      regression) → **4** `radiometric_io.decode_frame` (strip-header → plane →
+      T4) → **5** live GW192A validation. Work on branch `feat/mode-switch`.
+      *Note: the radare2/ISUSB path in the original plan is superseded for the
+      mode switch; ISUSB remains mapped for other commands if ever needed.*
 
 ## To be done
 

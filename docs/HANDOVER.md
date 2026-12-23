@@ -4,6 +4,100 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (empirical probing) — mode-switch mechanism found on the live camera; simpler than the ISUSB assumption
+
+**Current focus:** Phase 0 empirical probing of the live GW192A (camera present:
+`37b4:0102`, serial `EA4522267`, port `1-4`). Goal: find the real UVC
+video ↔ radiometric control surface and reconcile it with the RE'd ISUSB protocol.
+
+**Headline: the mode switch works via a plain UVC control transfer — NO ISUSB
+framing, NO login, NO AES.** The THG Start app's ISUSB protocol (login/AES/
+CommHead, fully mapped in [USB_PROTOCOL_RE.md](USB_PROTOCOL_RE.md)) is *not* the
+device's mode control surface. The real surface is a 34-byte "probe blob" on a
+UVC extension unit:
+
+- **Addressing:** `wIndex=1` (or `0x0101`; high byte ignored), selector in the
+  `wValue` high byte. **Not** the handover's `wIndex=(1<<8)|0x0a` (unit 0x0a) —
+  that returns `Entity not found` on this firmware.
+- **Read mode:** `GET_CUR(0xA1, 0x81, wValue=0x0100, wIndex=1, wLength=48)` →
+  34-byte blob. **Bytes [2:4] = mode indicator:** `01 03` = RADIOMETRIC,
+  `02 02` = VIDEO. Rest is device state (contains `c8 ef`, `d0 07`, tail
+  `03 01 00 01`).
+- **Set mode:** read-modify-write — GET_CUR → set bytes [2:4] to the target
+  indicator → `SET_CUR(0x21, 0x01, wValue=0x0100, wIndex=1, data=<34-B blob>)`.
+  The radio and video blobs differ **only** in bytes [2:4], so this is
+  device-agnostic.
+- **Radiometric direction (thgmini's need):** clean switch, no re-enumeration;
+  bulk stream flips VIDEO→RADIO and decodes through `T4`/`L_env` to real room
+  temps — verified **22.4 °C [19.9, 32.3]** (eps=0.91, ta=22, refl=20,
+  `display` model).
+- **Video direction:** triggers device re-enumeration (PID stays `0102`; string
+  descriptors briefly unreadable); clean video needs uvcvideo to re-bind and
+  negotiate — with uvcvideo detached the camera lands in a degraded "state C"
+  (gray band + corrupted pixels). Not needed for thgmini.
+
+**Other confirmed findings:**
+- **No bulk-OUT endpoint** (only `0x83` interrupt-IN maxpkt 16 + `0x81` bulk-IN
+  maxpkt 512) → all control is over ep0.
+- **uvcvideo blocks ep0** (`EBUSY`) while it holds either interface. Root-free
+  workaround: `d.set_configuration()` → `d.detach_kernel_driver(0)` →
+  `d.detach_kernel_driver(1)` → `usb.util.claim_interface(d, 1)`. After
+  `d.reset()` uvcvideo re-binds both interfaces and the camera comes up in clean
+  video.
+- **Boot state:** first cold plug-in came up RADIOMETRIC (uvcvideo had bound only
+  iface 0); `d.reset()` → uvcvideo binds both → video. Blob bytes [2:4] report
+  the mode reliably.
+- **Radiometric decode chain confirmed on live data:** strip the `02 81` header
+  every 1002 B → 96×96 `<u2` plane (first 18432 B of the 67724 B frame) →
+  `T4(gray, slope, b, L_env(ta, refl, eps))`.
+
+**Corrections to earlier assumptions (this session):**
+- Handover control addressing (`wIndex=(1<<8)|0x0a`, unit 0x0a on iface 0) is
+  **wrong** on this firmware → `Entity not found`. Real surface is `wIndex=1`.
+- Handover's "ISUSB 2033 mode switch" is **not needed** — mode is a simple
+  probe-blob control. (ISUSB/login/AES stay mapped in USB_PROTOCOL_RE.md for
+  other commands; out of scope here.)
+- The earlier "SET_CUR accepts any payload, no stream change" sweep used lengths
+  0/1/3/27/31/41 — never the 34-byte blob — which is why it never switched mode.
+
+**Tree state:** branch `feat/mode-switch` (cut from `dev` @ `4409068`). No
+product code yet — findings + `tools/probe_mode.py` + doc updates. Camera is
+currently in clean radiometric (~22 °C). `tests/test_offline.py` +
+`tests/test_thermal.py` unchanged/green.
+
+**Next steps (in order):**
+
+1. **Phase 1:** `src/usb_protocol.py` — pure module: probe-blob mode indicator
+   parse/build (bytes [2:4]) + `tests/test_usb_protocol.py` (offline).
+2. **Phase 2:** `src/devices.py` — `get_thermometry_mode(dev)` /
+   `set_thermometry_mode(dev, mode)` using `wIndex=1` addressing + the
+   detach_kernel_driver recipe.
+3. **Phase 3:** `Live._set_mode()` in `thgmini.py` wired into both connection
+   paths, verify-by-observation (blob bytes [2:4] / stream class), retry,
+   **fail-through** (no regression of current behavior).
+4. **Phase 4:** `radiometric_io.decode_frame()` — encapsulate strip-header →
+   plane → T4 (keep `plane_of` as fallback discriminator).
+5. **Phase 5:** live validation with thgmini (mode switch + radiometric render).
+
+**Gotchas (new this session):**
+- Mode switch = probe-blob SET_CUR on `wIndex=1` (not unit 0x0a, not ISUSB).
+- ep0 control is `EBUSY` while uvcvideo is bound → `detach_kernel_driver()`
+  first (root-free; `sudo`/sysfs unusable — no password/TTY).
+- Writing the video blob re-enumerates the device; the radio blob is clean.
+- After `d.reset()` uvcvideo re-binds → camera comes up video; thgmini must
+  detach uvcvideo + set radiometric.
+- `devices.find()` has no `timeout` kwarg; pyusb `Device` has no `is_attached`.
+- Camera has no battery: unplug = power cycle; `d.reset()` is the fast
+  replug-equivalent for a clean state.
+
+**How to verify:**
+```
+.venv/bin/python tests/test_offline.py     # expect ALL OFFLINE TESTS PASS
+.venv/bin/python tests/test_thermal.py     # expect ALL THERMAL TESTS PASS
+# live mode probe (camera connected, uvcvideo detached):
+.venv/bin/python tools/probe_mode.py --baseline
+```
+
 ## 2026-12-23 — mode-switch implementation plan written
 
 **Current focus:** turn the recovered UVC/ISUSB protocol into shipped code.
