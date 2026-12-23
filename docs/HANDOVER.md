@@ -4,6 +4,36 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (Phase 2) — devices.py thermometry-mode helpers + mock tests
+
+**What changed:** `src/devices.py` + `tests/test_devices_mode.py`, commit
+`64cbae1`.  Two pure fail-through helpers built on `usb_protocol`:
+
+- `get_thermometry_mode(dev, timeout=1000)` — GET_CUR the probe blob →
+  `parse_mode`; returns `'radiometric'`/`'video'` or `None` on any device
+  error (EBUSY/timeout/stall) or undecodable blob.  Never raises.
+- `set_thermometry_mode(dev, mode, timeout=1000)` — read-modify-write of the
+  mode indicator (GET → `set_mode` → SET_CUR); `True` on ack, `False` on any
+  device error.  An unknown mode name raises `ValueError` up front (fail-fast,
+  before any device I/O).
+
+`tests/test_devices_mode.py` uses a `MockDev` that records `ctrl_transfer`
+calls — no camera/pyusb needed.  Covers decode, addressing (unit 1, selector
+0x01, len 48), read-modify-write (only bytes [2:4] change), graceful None/False
+on device errors, fail-fast ValueError.  All green (plus full regression).
+
+**Live-validated:** `get_thermometry_mode` → `radiometric` on the real GW192A;
+`set_thermometry_mode(dev,'radiometric')` → True, device stays radiometric,
+reads work on the same handle.  Gotcha: a read *immediately* after a write can
+transiently return `None` (device settling) — Phase 3 should settle/retry on
+the same handle after switching.
+
+**Next:** Phase 3 — `Live._set_mode()` in `src/thgmini.py`.  Replace the buggy
+`_negotiate()` (writes bytes [0:2] — already `01 00` in both modes — plus a
+spurious `0x0200` "commit", so it never actually flips the mode) with
+`devices.set_thermometry_mode`, wired into both connection paths, fail-through,
+verify-by-observation.
+
 ## 2026-12-23 (Phase 1) — usb_protocol.py module + offline tests
 
 **What changed:** `src/usb_protocol.py` (new pure module) +
