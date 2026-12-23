@@ -74,10 +74,22 @@ def test_units():
     print('ok  units: C/F/K conversion + formatting (incl. -40 crossover)')
 
 
+def test_fmt_dt():
+    # differences scale by factor only (no offset), always signed
+    assert th.fmt_dt(2.5) == '+2.5°C'
+    assert th.fmt_dt(-2.5) == '-2.5°C'
+    assert th.fmt_dt(0.0) == '+0.0°C'
+    assert th.fmt_dt(1.0, 'F') == '+1.8°F'       # 1 °C = 1.8 °F (no +32)
+    assert th.fmt_dt(-4.0, 'K') == '-4.0 K'      # 1 °C = 1 K
+    assert th.fmt_dt(3.25, 'C', 2) == '+3.25°C'
+    print('ok  units: fmt_dt signed differences (factor-only scaling)')
+
+
 def main():
     test_palettes_extended()
     test_invert()
     test_units()
+    test_fmt_dt()
     print('ALL THERMAL TESTS PASS')
 
 

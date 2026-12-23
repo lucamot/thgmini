@@ -103,3 +103,13 @@ def fmt_t(t_c, unit='C', dec=1):
     """Format a °C temperature for display, e.g. fmt_t(22.5, 'F') -> '72.5°F'."""
     suffix = {'C': '°C', 'F': '°F', 'K': ' K'}[unit]
     return f'{to_unit(t_c, unit):.{dec}f}{suffix}'
+
+
+def fmt_dt(dt_c, unit='C', dec=1):
+    """Format a temperature *difference* (delta tool) for display.
+
+    Differences scale by the unit's factor only (no offset): 1 °C = 1 K,
+    1 °C = 1.8 °F.  Signed, e.g. fmt_dt(-2.5) -> '-2.5°C'."""
+    factor = {'C': 1.0, 'F': 9.0 / 5.0, 'K': 1.0}[unit]
+    suffix = {'C': '°C', 'F': '°F', 'K': ' K'}[unit]
+    return f'{dt_c * factor:+.{dec}f}{suffix}'
