@@ -10,6 +10,10 @@ tools/probe_device.py on the hardware, fill in the fields, send a PR.
 """
 from dataclasses import dataclass, field
 
+from usb_protocol import (BM_REQ_IN, BM_REQ_OUT, BREQ_GET_CUR, BREQ_SET_CUR,
+                          W_VALUE, W_INDEX, GET_LEN, mode_indicator,
+                          parse_mode, set_mode)
+
 
 @dataclass(frozen=True)
 class DeviceProfile:
@@ -99,3 +103,54 @@ def read_ids(dev):
     except Exception:
         serial = None
     return vid, pid, serial
+
+
+# --- thermometry-mode control (GW192A-class, 37b4:0102) --------------------
+# The camera streams either a raw radiometric plane (what thgmini wants) or
+# 8-bit UVC video.  The mode lives in a UVC vendor probe blob on extension
+# unit 1 (selector 0x01): bytes [2:4] are the mode indicator (01 03 =
+# radiometric, 02 02 = video).  Switching is a plain read-modify-write of
+# those two bytes via SET_CUR — no ISUSB framing, no login.  See
+# docs/USB_PROTOCOL_RE.md and docs/MODE_SWITCH_PLAN.md.
+#
+# These helpers assume the device is already accessible (uvcvideo detached,
+# vendor interface claimed) — see Live._connect_direct in thgmini.py.  They
+# never raise on device errors: get returns None, set returns False, so the
+# caller can fail through and keep streaming whatever mode the camera is in.
+
+def get_thermometry_mode(dev, timeout=1000):
+    """'radiometric' / 'video', or None if the blob can't be read or decoded.
+
+    Reads the vendor probe blob (GET_CUR, extension unit 1, selector 0x01) and
+    decodes the mode indicator at bytes [2:4].  Device stalls / EBUSY /
+    timeouts all come back as None — this never raises.
+    """
+    try:
+        blob = dev.ctrl_transfer(BM_REQ_IN, BREQ_GET_CUR, W_VALUE, W_INDEX,
+                                 GET_LEN, timeout=timeout)
+        return parse_mode(bytes(blob))
+    except Exception:
+        return None
+
+
+def set_thermometry_mode(dev, mode, timeout=1000):
+    """Switch the camera to `mode` ('radiometric' or 'video'); True on ack.
+
+    Read-modify-write: GET the current probe blob, replace the mode indicator
+    (bytes [2:4]), SET_CUR it back.  Returns False on any device error
+    (EBUSY, timeout, re-enumeration) — never raises for those.  An unknown
+    `mode` name is a programming error and raises ValueError up front.
+
+    Note: on some firmware the 'video' write re-enumerates the device; the
+    'radiometric' write is clean.  Re-find/re-claim afterwards if needed.
+    """
+    mode_indicator(mode)          # fail fast (ValueError) on an unknown name
+    try:
+        blob = dev.ctrl_transfer(BM_REQ_IN, BREQ_GET_CUR, W_VALUE, W_INDEX,
+                                 GET_LEN, timeout=timeout)
+        new_blob = set_mode(bytes(blob), mode)
+        dev.ctrl_transfer(BM_REQ_OUT, BREQ_SET_CUR, W_VALUE, W_INDEX,
+                          new_blob, timeout=timeout)
+        return True
+    except Exception:
+        return False
