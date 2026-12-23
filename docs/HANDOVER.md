@@ -4,6 +4,30 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (Phase 1) — usb_protocol.py module + offline tests
+
+**What changed:** `src/usb_protocol.py` (new pure module) +
+`tests/test_usb_protocol.py` (new offline suite), commit `a90c9de`. Implements
+the probe-blob mode control found empirically:
+
+- `mode_indicator(mode)` — `'radiometric'`→`01 03`, `'video'`→`02 02`;
+  `ValueError` on unknown names.
+- `parse_mode(blob)` — mode name from blob bytes [2:4], graceful `None` for
+  empty/short/unknown blobs (also accepts `bytearray`).
+- `set_mode(blob, mode)` — read-modify-write copy with bytes [2:4] replaced
+  (input never mutated); `ValueError` on bad mode / short blob.
+- UVC addressing constants (`BM_REQ_IN/OUT`, `BREQ_GET_CUR/SET_CUR`,
+  `W_VALUE`, `W_INDEX`, `GET_LEN`, `BLOB_LEN`, `MODE_OFF`) as the single source
+  of truth for `devices.py`.
+
+Pure bytes in/out — no pyusb/tkinter. The test suite uses the golden radio/video
+blobs captured from the live camera (asserts 34 B, differ only at [2,3]).
+`test_usb_protocol.py` + `test_offline.py` + `test_thermal.py` all green.
+
+**Next:** Phase 2 — `src/devices.py` `get_thermometry_mode(dev)` /
+`set_thermometry_mode(dev, mode)` built on the usb_protocol constants + the
+detach_kernel_driver recipe; then Phase 3 `Live._set_mode()` in `thgmini.py`.
+
 ## 2026-12-23 (empirical probing) — mode-switch mechanism found on the live camera; simpler than the ISUSB assumption
 
 **Current focus:** Phase 0 empirical probing of the live GW192A (camera present:

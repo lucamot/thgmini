@@ -101,11 +101,13 @@ as of 2026-12-22):
       now resolved empirically (2026-12-23):** the mode switch is a plain UVC
       probe-blob control (`wIndex=1`, mode in blob bytes [2:4]) — **not** ISUSB/
       login/AES (see HANDOVER 2026-12-23 empirical + USB_PROTOCOL_RE.md).
-      Remaining: **1** `src/usb_protocol.py` (probe-blob mode parse/build, pure +
-      tested) → **2** `src/devices.py` `get/set_thermometry_mode` → **3**
-      `Live._set_mode` in `thgmini.py` (both connection paths, fail-through, no
-      regression) → **4** `radiometric_io.decode_frame` (strip-header → plane →
-      T4) → **5** live GW192A validation. Work on branch `feat/mode-switch`.
+      **Phase 1 done (2026-12-23, `a90c9de`):** `src/usb_protocol.py` (probe-blob
+      mode parse/build + UVC addressing constants) + `tests/test_usb_protocol.py`
+      (golden-blob offline suite, green). Remaining: **2** `src/devices.py`
+      `get/set_thermometry_mode` → **3** `Live._set_mode` in `thgmini.py` (both
+      connection paths, fail-through, no regression) → **4**
+      `radiometric_io.decode_frame` (strip-header → plane → T4) → **5** live
+      GW192A validation. Work on branch `feat/mode-switch`.
       *Note: the radare2/ISUSB path in the original plan is superseded for the
       mode switch; ISUSB remains mapped for other commands if ever needed.*
 
