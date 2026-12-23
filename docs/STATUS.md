@@ -121,8 +121,10 @@ as of 2026-12-22):
       *Done 2026-12-23 (branch `feat/alarms`): `retrigger_s` re-buzz interval,
       per-tool limit UI, beep + table tags + banner + canvas halo; live
       fire/re-buzz/re-arm verified. See HANDOVER 2026-12-23 (step 3).*
-- [ ] **Step 4** — display toolset: Span & Level, threshold mode, isotherms,
-      histogram, scene presets (C.2–C.6).
+- [~] **Step 4** — display toolset: Span & Level, threshold mode, isotherms,
+      histogram, scene presets (C.2–C.6). *Started 2026-12-23: branch
+      `feat/display-tools` cut from `dev`; scope recon done (plan §4), no code
+      yet — see HANDOVER 2026-12-23 (step 4 start).*
 - [ ] **Step 5** — advanced radiometry: emissivity material table, atmospheric
       τ + IR-window compensation (F). *Parallel track; regression-guarded.*
 - [ ] **Step 6** — capture & review: radiometric JPEG save, gallery, re-edit,

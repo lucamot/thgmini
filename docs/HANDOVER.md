@@ -4,6 +4,36 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (step 4 start) — display toolset scoped; branch cut, no code yet
+
+- Roadmap step 4 (display toolset, C.2–C.6) **started**: cut branch
+  `feat/display-tools` from `dev` @ `bd15bed`. Scoping/recon only this
+  session — **no code written**, working tree clean.
+- Scope (plan §4): **C.2** Span & Level (third scale mode auto / lo–hi /
+  span+level), **C.3** threshold mode (mask + highlight colour), **C.4**
+  isotherms (numpy band-boundary lines, no skimage), **C.5** histogram
+  (`np.histogram` overlay marking the lo/hi window), **C.6** scene presets
+  (`src/scenes.py` is still a stub with the planned API: `SCENES` dict +
+  `apply(scene) -> dict of App vars`; user scenes persist in prefs under
+  `scenes`). C.1/C.7 already done in step 1. Exit: each toggles live,
+  tests green.
+- Recon findings for the next session:
+  - Scale path lives in `render()` (`src/thgmini.py` ~L919): `self.autoscale`
+    checkbox → `np.percentile(T,[1,99])` with EMA smoothing into
+    `self.range`, else `[self.lo.get(), self.hi.get()]`. C.2 replaces the
+    checkbox with a mode selector; Span/Level spinboxes go next to Scale
+    Lo/Hi in the Radiometry section (~L489).
+  - Threshold/isotherm overlays slot into `render()` right after
+    `rgb = lut[idx]`, **before** rotation/enhance (plan C.3/C.4); reuse the
+    step-3 alarm colours (red above / blue below) for the threshold
+    highlight, dark 1-px lines for isotherms.
+  - Tests: extend `tests/test_thermal.py` per plan C.8 — span/level → lo/hi
+    mapping, threshold-mask pixel count on a synthetic array, isotherm
+    boundary bands, histogram sum/peak.
+- Suggested build order (same as steps 2–3): pure functions + tests first
+  (`thermal.py` / `scenes.py`), then GUI wiring + prefs persistence, then a
+  smoke tool, then docs.
+
 ## 2026-12-23 (branch tidy) — feature stack merged into dev; temp branches removed
 
 - Fast-forwarded **`dev`** to the full feature stack — history is fully linear
