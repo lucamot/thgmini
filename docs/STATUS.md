@@ -103,12 +103,13 @@ as of 2026-12-22):
       login/AES (see HANDOVER 2026-12-23 empirical + USB_PROTOCOL_RE.md).
       **Phase 1 done (2026-12-23, `a90c9de`):** `src/usb_protocol.py` +
       `tests/test_usb_protocol.py`.  **Phase 2 done (2026-12-23, `64cbae1`):**
-      `src/devices.py` `get/set_thermometry_mode` (fail-through; mock-tested in
-      `tests/test_devices_mode.py`; live-validated). Remaining: **3**
-      `Live._set_mode` in `thgmini.py` (replace the buggy `_negotiate`, both
-      connection paths, fail-through, no regression) → **4**
-      `radiometric_io.decode_frame` (strip-header → plane → T4) → **5** live
-      GW192A validation. Work on branch `feat/mode-switch`.
+      `src/devices.py` `get/set_thermometry_mode`.  **Phase 3 done
+      (2026-12-23, `e60e251`):** `Live._set_mode` in `thgmini.py` (replaces the
+      buggy `_negotiate`; wired into `_run` for both connection paths;
+      fail-through; mock-tested in `tests/test_set_mode.py`; live-validated).
+      Remaining: **4** `radiometric_io.decode_frame` (strip-header → plane →
+      T4) → **5** live GW192A end-to-end validation. Work on branch
+      `feat/mode-switch`.
       *Note: the radare2/ISUSB path in the original plan is superseded for the
       mode switch; ISUSB remains mapped for other commands if ever needed.*
 

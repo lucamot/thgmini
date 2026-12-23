@@ -4,6 +4,39 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (Phase 3) — Live._set_mode wired into the connection flow
+
+**What changed:** `src/thgmini.py` + `tests/test_set_mode.py`, commit `e60e251`.
+
+- Replaced the buggy `Live._negotiate()` (wrote bytes [0:2] — already `01 00`
+  in *both* modes — plus a spurious `0x0200` "commit", so it never flipped the
+  real indicator) with `Live._set_mode(dev)`, built on
+  `devices.get/set_thermometry_mode`:
+  - **Fast path:** read the probe blob; if already `radiometric` (normal on a
+    fresh plug-in) return True with **no write**.
+  - **Switch path:** if stuck in video mode, flip the indicator via
+    `set_thermometry_mode`, settle 0.25 s, verify by reading the blob back;
+    retry up to 3×.
+  - **Fail-through:** never raises (device calls wrapped defensively); on
+    failure logs `radiometric mode not confirmed — reading anyway` and lets
+    `_read_loop` proceed.
+- Wired into `_run()` — the single convergence point for both the macOS `_race`
+  and Linux `_connect_direct` paths — so one call site covers both.  Dropped
+  the `usb` arg (the switch is ep0-only).
+- `tests/test_set_mode.py`: stateful `ModeMockDev` (GET returns the current
+  blob, SET applies the write) — no camera needed.  Covers the no-op fast path,
+  video→radiometric switch + verify, indicator-only bytes [2:4] changing, and
+  three fail-through cases (write rejected / undecodable blob / unexpected
+  exception).  All green (+ full regression).
+
+**Live-validated:** `_set_mode` → True on the real GW192A (fast path, already
+radiometric); mode stays radiometric; clean dispose.  The switch path is covered
+by the mock tests + Phase 2's live `set_thermometry_mode`.
+
+**Next:** Phase 4 — `radiometric_io.decode_frame()` (strip the 1002-B headers →
+96×96 `<u2` plane → T4), reusing the module-level `strip_headers`/`plane_of`
+already in `thgmini.py`.
+
 ## 2026-12-23 (Phase 2) — devices.py thermometry-mode helpers + mock tests
 
 **What changed:** `src/devices.py` + `tests/test_devices_mode.py`, commit
