@@ -22,7 +22,9 @@ import sys
 import time, threading
 from collections import deque
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from devices import find as dev_find, id_text, read_ids
+from devices import (find as dev_find, id_text, read_ids,
+                     get_thermometry_mode as dev_get_mode,
+                     set_thermometry_mode as dev_set_mode)
 import numpy as np
 from PIL import Image, ImageTk, ImageDraw, ImageFont, ImageFilter
 import tkinter as tk
@@ -112,7 +114,7 @@ class Live:
         self.dev_info = id_text(self.profile, vid, pid, self.exact, serial)
         self._log(f'camera: {self.dev_info}')
         try:
-            self._negotiate(dev, usb)
+            self._set_mode(dev)
             self._read_loop(dev, usb)
         finally:
             try:
@@ -268,28 +270,31 @@ class Live:
         self._log('not connected — click Connect camera to retry')
         return None
 
-    def _negotiate(self, dev, usb):
-        try:
-            raw = dev.ctrl_transfer(0x80, 0x06, 0x0200, 0, 512)
-            bcdUVC, i = 0x0100, 9
-            while i < len(raw):
-                bl = raw[i]
-                if bl == 0:
-                    break
-                if raw[i + 1] == 0x04 and raw[i + 2] == 1:
-                    j = i + 9
-                    if raw[j + 1] == 0x24 and raw[j + 2] == 0x01:
-                        bcdUVC = raw[j + 3] | (raw[j + 4] << 8)
-                i += bl
-            ln = 26 if bcdUVC < 0x0110 else (34 if bcdUVC < 0x0150 else 48)
-            cur = dev.ctrl_transfer(0xA1, 0x81, 0x0100, 1, ln)
-            buf = bytearray(cur[:ln])
-            buf[0] = 1; buf[1] = 0
-            dev.ctrl_transfer(0x21, 0x01, 0x0100, 1, bytes(buf))   # probe
-            dev.ctrl_transfer(0x21, 0x01, 0x0200, 1, bytes(buf))   # commit
-            self._log('stream committed')
-        except Exception as e:
-            self._log(f'negotiate failed ({e!r}); reading anyway')
+    def _set_mode(self, dev):
+        """Ensure the camera streams radiometric data (fail-through).
+
+        A freshly plugged GW192A already comes up radiometric, so this is
+        normally a no-op read.  If the camera is stuck in 8-bit UVC video mode
+        (e.g. after a bad replug), flip the probe-blob mode indicator (bytes
+        [2:4], see usb_protocol) via devices.set_thermometry_mode, let it
+        settle, and verify by reading the blob back.  Never raises: on failure
+        we log and let _read_loop try anyway (fail-through).
+        """
+        if dev_get_mode(dev) == 'radiometric':
+            return True                        # fresh camera: already good
+        for _ in range(3):                     # video mode / transient: flip it
+            try:
+                switched = dev_set_mode(dev, 'radiometric')
+            except Exception:
+                switched = False               # device hiccup: treat as failure
+            if switched:
+                time.sleep(0.25)               # let the device settle
+                if dev_get_mode(dev) == 'radiometric':
+                    self._log('switched camera to radiometric mode')
+                    return True
+            time.sleep(0.25)
+        self._log('radiometric mode not confirmed — reading anyway')
+        return False
 
     def _read_loop(self, dev, usb):
         buf = bytearray()
