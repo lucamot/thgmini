@@ -264,6 +264,52 @@ def test_check_alarms_rising_edge():
     print('ok  alarms: check_alarms reports one rising edge per trip')
 
 
+def test_alarm_retrigger():
+    """B.2: retrigger_s > 0 rate-limits re-fires and re-buzzes a sustained
+    trip; retrigger_s = 0 keeps the step-2 edge-only behaviour."""
+    a = ms.AlarmConfig(enabled=True, above_c=30.0, retrigger_s=2.0)
+    assert a.update(35.0, now=0.0) is True           # rising edge fires
+    assert a.update(35.0, now=1.0) is False          # sustained: inside gap
+    assert a.update(35.0, now=2.0) is True           # gap elapsed: re-buzz
+    assert a.update(35.0, now=2.5) is False
+    assert a.update(25.0, now=3.0) is False          # clears, no fire
+    assert a.update(35.0, now=3.5) is False          # re-cross in gap: muted
+    assert a.update(35.0, now=4.0) is True           # ...until the gap elapses
+    assert a.last_fire == 4.0
+    # retrigger_s = 0 (default): edge-only, no periodic re-buzz ever
+    b = ms.AlarmConfig(enabled=True, above_c=30.0)
+    assert b.update(35.0, now=0.0) is True
+    assert b.update(35.0, now=99.0) is False         # stays high: silent
+    assert b.update(25.0, now=99.5) is False         # cleared
+    assert b.update(35.0, now=99.6) is True          # re-arms instantly
+    # no timestamp -> pure edge even with a retrigger configured
+    c = ms.AlarmConfig(enabled=True, below_c=10.0, retrigger_s=100.0)
+    assert c.update(5.0) is True
+    assert c.update(5.0) is False                    # stays low: silent
+    assert c.update(15.0) is False                   # cleared
+    assert c.update(5.0) is True                     # re-arms, never muted
+    print('ok  alarms B.2: retrigger interval rate-limits, sustained trip re-buzzes')
+
+
+def test_delta_alarm():
+    """B.4: a delta tool's alarm fires on the Δ value, not on either ref."""
+    m = ms.MeasurementManager()
+    a = m.add('spot', row=10, col=10)
+    b = m.add('spot', row=20, col=20)
+    d = m.add('delta')
+    m.set_refs(d.id, a.id, b.id)
+    d.alarm = ms.AlarmConfig(enabled=True, above_c=12.0)
+    T = _plane()
+    T[10, 10] = 40.0
+    T[20, 20] = 30.0                       # Δ = 10 < 12 -> quiet
+    assert m.check_alarms(m.values(T, _gray(), PARAMS)) == []
+    T[10, 10] = 45.0                      # Δ = 15 >= 12 -> fires
+    rising = m.check_alarms(m.values(T, _gray(), PARAMS))
+    assert rising == [d] and d.alarm.alarm_active
+    assert not a.alarm.alarm_active and not b.alarm.alarm_active
+    print('ok  alarms B.4: delta alarm triggers on the Δ value only')
+
+
 # ---------------------------------------------------------------- presets
 
 def test_preset_roundtrip():
@@ -273,7 +319,8 @@ def test_preset_roundtrip():
     m.set_local(s.id, eps=0.6, ta=None, refl=21.0)
     b = m.add('box', row=5, col=5)
     m.set_end(b.id, 25, 35)
-    b.alarm = ms.AlarmConfig(enabled=True, above_c=30.0, beep=False)
+    b.alarm = ms.AlarmConfig(enabled=True, above_c=30.0, beep=False,
+                             retrigger_s=2.5)
     d = m.add('delta')
     m.set_refs(d.id, s.id, b.id)
     m.selected = b.id
@@ -317,6 +364,8 @@ def main():
     test_values_local_overrides()
     test_alarm_config()
     test_check_alarms_rising_edge()
+    test_alarm_retrigger()
+    test_delta_alarm()
     test_preset_roundtrip()
     test_preset_bad_data()
     print('ALL MEASURE TESTS PASS')

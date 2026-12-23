@@ -77,15 +77,25 @@ def unmap_pos(r, c, rot=0, mir_h=False, mir_v=False):
 class AlarmConfig:
     """Per-tool above/below threshold alarm.
 
-    Step 3 (group B) consumes this: the GUI calls AlarmConfig.update() per
-    frame and beeps only on a rising edge (False -> True), so a value
-    hovering at the threshold does not machine-gun the buzzer.
+    The GUI calls AlarmConfig.update() per frame and beeps only when it
+    returns True, so a value hovering at the threshold does not machine-gun
+    the buzzer.  With retrigger_s > 0 an alarm that stays tripped re-fires
+    every retrigger_s seconds ("keep alarming until it clears"), and a
+    re-crossing inside that window is muted; the caller supplies the
+    timestamp via update()/check_alarms(now=...).  retrigger_s = 0 (default)
+    keeps the pure edge-triggered behaviour of step 2.
     """
     enabled: bool = False
     above_c: Optional[float] = None      # alarm when value >= above_c
     below_c: Optional[float] = None      # alarm when value <= below_c
     alarm_active: bool = False           # current (edge) state
     beep: bool = True                    # beep on rising edge
+    retrigger_s: float = 0.0             # >0: re-fire every this many s while tripped
+
+    def __post_init__(self):
+        # runtime state, deliberately NOT a dataclass field: excluded from
+        # asdict()/equality, so it is never serialised into presets.
+        self.last_fire: Optional[float] = None
 
     def tripped(self, value_c: float) -> bool:
         """Threshold test only — no state mutation."""
@@ -97,13 +107,32 @@ class AlarmConfig:
             return True
         return False
 
-    def update(self, value_c: float) -> bool:
-        """Recompute state for one frame; returns True on a rising edge
-        (alarm just tripped) so the caller can beep exactly once."""
+    def update(self, value_c: float, now: Optional[float] = None) -> bool:
+        """Recompute state for one frame; returns True when the alarm fires.
+
+        Fires on the rising edge (value crosses into the band).  With
+        retrigger_s > 0 and a timestamp supplied: a re-crossing within
+        retrigger_s of the last fire is muted (rate-limit), and an alarm
+        that stays tripped re-fires every retrigger_s seconds.  Clearing the
+        condition re-arms the edge but not the rate-limit clock.  Without a
+        timestamp (offline use) the behaviour is pure edge-triggered.
+        """
         active = self.tripped(value_c)
-        rising = active and not self.alarm_active
+        fire = False
+        if active:
+            if not self.alarm_active:
+                # rising edge — muted only inside the rate-limit window
+                fire = (self.retrigger_s <= 0 or now is None or
+                        self.last_fire is None or
+                        now - self.last_fire >= self.retrigger_s)
+            elif (self.retrigger_s > 0 and now is not None and
+                  (self.last_fire is None or
+                   now - self.last_fire >= self.retrigger_s)):
+                fire = True                 # periodic re-buzz while tripped
+        if fire:
+            self.last_fire = now
         self.alarm_active = active
-        return rising
+        return fire
 
 
 # --------------------------------------------------------------------------
@@ -324,6 +353,8 @@ class MeasurementManager:
                         below_c=alarm.get('below_c'),
                         alarm_active=bool(alarm.get('alarm_active', False)),
                         beep=bool(alarm.get('beep', True)),
+                        retrigger_s=float(alarm.get('retrigger_s', 0.0)
+                                          or 0.0),
                     ),
                 )
                 if t.kind not in KINDS:
@@ -420,15 +451,18 @@ class MeasurementManager:
 
         return None
 
-    # -- alarms (group B hook) ---------------------------------------------
-    def check_alarms(self, vals: Dict[int, ToolValue]) -> List[Tool]:
-        """Update every tool's alarm state; returns the tools whose alarm
-        just tripped (rising edge), so the GUI can beep once per trip."""
+    # -- alarms (group B) ---------------------------------------------------
+    def check_alarms(self, vals: Dict[int, ToolValue],
+                     now: Optional[float] = None) -> List[Tool]:
+        """Advance every tool's alarm state; returns the tools that fire this
+        frame (rising edge or periodic re-buzz), so the GUI can beep once.
+        Pass now=time.monotonic() for retrigger_s pacing; omit it for pure
+        edge behaviour (offline tests)."""
         rising = []
         for t in self.tools:
             v = vals.get(t.id)
             if v is None:
                 continue
-            if t.alarm.update(v.t):
+            if t.alarm.update(v.t, now=now):
                 rising.append(t)
         return rising
