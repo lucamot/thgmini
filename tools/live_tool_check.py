@@ -4,6 +4,8 @@ Connects the GW192A, adds a spot/box/delta/hot tool via the same click path
 the GUI uses, runs a few ticks, then verifies every tool value against the
 T-plane recomputed from the same gray frame with the same parameters (i.e.
 the values the OSD markers show). No assertions on absolute temperature.
+Finally exercises the step-3 alarm UI end to end on real frames: rising-edge
+beep + red tag + banner, sustained re-buzz, and clear/re-arm.
 """
 import os
 import sys
@@ -101,6 +103,55 @@ def main():
         time.sleep(0.05)
     app.rot.set(0)
     print('ok  live: render with tools under 90-degree rotation, no crash')
+
+    # ---- step 3 (group B): live alarm — fires, re-buzzes, re-arms
+    beeps = []
+    app.root.bell = lambda: beeps.append(time.time())
+
+    def pump(sec):
+        t1 = time.time()
+        while time.time() - t1 < sec:
+            root.update()
+            time.sleep(0.03)
+
+    v0 = app.tool_vals[spot.id].t
+    row = app.alarm_rows[spot.id]
+    row['en'].set(True)
+    app._alarm_toggled(spot.id, row['en'])
+    row['above'].set(f'{v0 - 5:.1f}')          # just below the live value
+    app._alarm_thr(spot.id, 'above', row['above'])
+    assert spot.alarm.enabled and spot.alarm.above_c is not None
+    pump(0.6)
+    assert spot.alarm.alarm_active, 'alarm did not fire'
+    assert len(beeps) >= 1, 'no beep on rising edge'
+    assert 'alarm_above' in app.table.item(str(spot.id), 'tags')
+    assert app.table.set(str(spot.id), 'alarm') == 'ALARM'
+    assert app.alarm_lbl.winfo_ismapped()
+    print(f'ok  live: alarm fired on rising edge (beep + red tag + banner), '
+          f'{len(beeps)} beep(s)')
+
+    # sustained trip re-buzzes every retrigger_s seconds (B.2)
+    n0 = len(beeps)
+    app.alarm_retrigger.set(1.5)
+    pump(2.4)
+    assert len(beeps) > n0, 'no periodic re-buzz while tripped'
+    print(f'ok  live: sustained alarm re-buzzed {len(beeps) - n0}x in 2.4 s '
+          f'(gap 1.5 s)')
+
+    # re-arm: raise the limit past the current value -> clears, then back down
+    row['above'].set(f'{v0 + 10:.1f}')
+    app._alarm_thr(spot.id, 'above', row['above'])
+    app.alarm_retrigger.set(0.0)              # pure edge for the re-arm phase
+    pump(0.6)
+    assert not spot.alarm.alarm_active, 'alarm did not clear'
+    assert 'alarm_above' not in app.table.item(str(spot.id), 'tags')
+    assert not app.alarm_lbl.winfo_ismapped()
+    n1 = len(beeps)
+    row['above'].set(f'{v0 - 5:.1f}')
+    app._alarm_thr(spot.id, 'above', row['above'])
+    pump(0.6)
+    assert spot.alarm.alarm_active and len(beeps) > n1, 'did not re-fire'
+    print('ok  live: alarm re-armed (cleared above limit, re-fired below it)')
 
     print('LIVE TOOL CHECK PASS')
     root.destroy()

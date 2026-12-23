@@ -47,6 +47,11 @@ VIEW = W * UP          # 480
 VID, PID = 0x37B4, 0x0102
 IS_MAC = sys.platform == 'darwin'   # macOS: UVCAssistant plug-in race path
 
+# alarm feedback colours (step 3, group B): red = at/above high limit,
+# blue = at/below low limit.  RGB tuples for the canvas, hex for tk widgets.
+ALARM_ABOVE_RGB, ALARM_ABOVE = (225, 60, 50), '#c0392b'
+ALARM_BELOW_RGB, ALARM_BELOW = (60, 130, 235), '#1f6fe0'
+
 
 # ---------------------------------------------------------------- stream parsing
 def open_recorder(path, fps=25, size=VIEW):
@@ -363,6 +368,12 @@ class App:
         self.tool_btns = {}               # kind -> button widget
         self._table_sync = False          # suppress table->canvas feedback
 
+        # ---- alarms (step 3, group B)
+        self.alarm_rows = {}              # tool id -> row widgets
+        self._alarm_row_sig = None        # (ids, gen) the rows were built for
+        self._alarm_gen = 0               # bumped when the tool set is replaced
+        self._banner_txt = None           # last alarm banner text (change-guard)
+
         # ---- controls (left), grouped
         ctl = ttk.Frame(root, padding=8)
         ctl.grid(row=0, column=0, sticky='ns')
@@ -379,6 +390,15 @@ class App:
         self.mir_v = tk.BooleanVar(value=False)
         self.show_legend = tk.BooleanVar(value=True)
         self.outdir = tk.StringVar(value=self._load_prefs())   # save location
+        # alarm settings (B.1): global beep toggle + re-buzz gap, persisted
+        self.alarm_bell = tk.BooleanVar(
+            value=bool(self.prefs.get('alarm_bell', True)))
+        try:
+            _gap = float(self.prefs.get('alarm_retrigger', 0.0))
+        except (TypeError, ValueError):
+            _gap = 0.0
+        self.alarm_retrigger = tk.DoubleVar(value=_gap if _gap > 0 else 0.0)
+        self._alarm_gap_seen = self.alarm_retrigger.get()
         self.lo = tk.DoubleVar(value=10.0)
         self.hi = tk.DoubleVar(value=35.0)
         self.state = 'off'          # off | armed | live | err
@@ -412,6 +432,9 @@ class App:
         self.dev_lbl = tk.Label(cam, text='', anchor='w', justify='left',
                                 wraplength=230, fg='#555555')
         self.dev_lbl.pack(anchor='w')
+        self.alarm_lbl = tk.Label(cam, text='', anchor='w', justify='left',
+                                  wraplength=230)
+        # packed on demand by _update_alarm_banner when an alarm trips (B.3)
         self.connect_btn = ttk.Button(cam, text='Connect camera',
                                       command=self.connect)
         self.connect_btn.pack(fill='x', pady=(6, 0))
@@ -473,6 +496,9 @@ class App:
         # -- measurement tools (open by default; A.1–A.7)
         self._tools_section(ctl)
 
+        # -- alarms (open by default; B.1–B.3)
+        self._alarms_section(ctl)
+
         # -- capture
         cap = ttk.LabelFrame(ctl, text='Capture', padding=6)
         cap.pack(fill='x', pady=(8, 0))
@@ -516,6 +542,9 @@ class App:
         self.table.column('value', width=250, anchor='w')
         self.table.column('alarm', width=52, anchor='w', stretch=False)
         self.table.bind('<<TreeviewSelect>>', self._table_select)
+        # alarm row tags (B.3): red = above limit, blue = below limit
+        self.table.tag_configure('alarm_above', foreground=ALARM_ABOVE)
+        self.table.tag_configure('alarm_below', foreground=ALARM_BELOW)
 
         # ---- legend (right)
         self.legend = tk.Canvas(root, width=84, height=VIEW, highlightthickness=0)
@@ -604,6 +633,8 @@ class App:
 
     def _save_prefs(self):
         self.prefs['outdir'] = self.outdir.get()
+        self.prefs['alarm_bell'] = bool(self.alarm_bell.get())
+        self.prefs['alarm_retrigger'] = self._alarm_gap()
         try:
             with open(self.PREFS, 'w') as f:
                 json.dump(self.prefs, f)
@@ -830,8 +861,19 @@ class App:
                 self.rec_lbl.config(
                     text=f'REC {el // 60:02d}:{el % 60:02d} · {self.rec_n} '
                          f'frames — click Stop to finish')
-        # alarm edge state advances per frame (beep/visuals arrive in step 3)
-        self.mgr.check_alarms(self.tool_vals)
+        # alarms (group B, step 3): the global re-buzz gap is the single
+        # source of truth for every tool; now=time.monotonic() paces the
+        # retrigger interval (gap 0 = pure edge-triggered, beep once per trip)
+        gap = self._alarm_gap()
+        for t in self.mgr.tools:
+            t.alarm.retrigger_s = gap
+        rising = self.mgr.check_alarms(self.tool_vals, now=time.monotonic())
+        if rising and self.alarm_bell.get() and \
+                any(t.alarm.beep for t in rising):
+            try:
+                self.root.bell()
+            except tk.TclError:
+                pass
         self._refresh_table()          # tool rows track the latest values
         while self.msg_q:
             self.last_status = self.msg_q.popleft()
@@ -994,6 +1036,179 @@ class App:
         ttk.Button(body, text='Clear all tools',
                    command=self._clear_tools).pack(anchor='w', pady=(4, 0))
 
+    # -- alarms (step 3, group B): per-tool rows + global beep/re-buzz -------
+    def _alarms_section(self, ctl):
+        """Left-panel Alarms section (B.1/B.3): global beep toggle + re-buzz
+        gap, then one compact row per tool (enable, >= / <= limits in °C)."""
+        body, _ = self._section(ctl, 'Alarms', collapsed=False)
+        row = ttk.Frame(body)
+        row.pack(fill='x', pady=(0, 2))
+        ttk.Checkbutton(row, text='Beep on alarm',
+                        variable=self.alarm_bell).pack(side='left')
+        ttk.Label(row, text='Re-buzz').pack(side='left', padx=(8, 2))
+        sp = ttk.Spinbox(row, from_=0.0, to=3600.0, increment=0.5, width=5,
+                         textvariable=self.alarm_retrigger,
+                         command=self._alarm_gap_changed)
+        sp.pack(side='left')
+        ttk.Label(row, text='s').pack(side='left', padx=(2, 0))
+        sp.bind('<Return>', lambda e: self._alarm_gap_changed())
+        sp.bind('<FocusOut>', lambda e: self._alarm_gap_changed())
+        self.alarm_rows_body = ttk.Frame(body)
+        self.alarm_rows_body.pack(fill='x', pady=(2, 0))
+        tk.Label(body, text='per tool: enable + limits in °C (blank = off)',
+                 fg='#777777').pack(anchor='w')
+
+    def _alarm_gap(self):
+        """Global re-buzz gap in seconds; 0.0 = beep once per trip (edge)."""
+        try:
+            g = float(self.alarm_retrigger.get())
+        except (tk.TclError, ValueError, TypeError):
+            return 0.0
+        return g if g > 0 else 0.0
+
+    def _alarm_gap_changed(self):
+        """Validate the re-buzz gap spinbox; revert garbage input, persist
+        valid changes (the gap is the single source of truth for every tool)."""
+        try:
+            g = float(self.alarm_retrigger.get())
+            if g < 0:
+                raise ValueError
+        except (tk.TclError, ValueError, TypeError):
+            self.alarm_retrigger.set(0.0)
+            self._status('alarm: invalid re-buzz gap, reset to 0')
+            return
+        self._save_prefs()
+        if g != self._alarm_gap_seen:
+            self._alarm_gap_seen = g
+            self._status(f'alarm: re-buzz gap {g:g} s' if g > 0 else
+                         'alarm: re-buzz gap 0 — beep once per trip')
+
+    @staticmethod
+    def _fmt_thr(v):
+        return '' if v is None else f'{v:g}'
+
+    def _sync_alarm_rows(self):
+        """Rebuild the per-tool alarm rows when the tool set changes (B.3);
+        otherwise just refresh the row labels (cheap, runs every tick)."""
+        sig = (tuple(t.id for t in self.mgr.tools), self._alarm_gen)
+        if sig == self._alarm_row_sig:
+            for t in self.mgr.tools:
+                r = self.alarm_rows.get(t.id)
+                txt = t.label or f'#{t.id}'
+                if r is not None and r['label'].cget('text') != txt:
+                    r['label'].config(text=txt)
+            return
+        for w in self.alarm_rows_body.winfo_children():
+            w.destroy()
+        self.alarm_rows = {}
+        self._alarm_row_sig = sig
+        for t in self.mgr.tools:
+            self._alarm_row(t)
+
+    def _alarm_row(self, t):
+        """One compact alarm row: [x] label  ≥ [entry]  ≤ [entry] (°C)."""
+        row = ttk.Frame(self.alarm_rows_body)
+        row.pack(fill='x', pady=1)
+        en = tk.BooleanVar(value=t.alarm.enabled)
+        ttk.Checkbutton(row, variable=en,
+                        command=lambda i=t.id, v=en: self._alarm_toggled(i, v)
+                        ).pack(side='left')
+        lbl = ttk.Label(row, text=t.label or f'#{t.id}', width=7, anchor='w')
+        lbl.pack(side='left')
+        above = tk.StringVar(value=self._fmt_thr(t.alarm.above_c))
+        below = tk.StringVar(value=self._fmt_thr(t.alarm.below_c))
+        ttk.Label(row, text='≥').pack(side='left')
+        e1 = ttk.Entry(row, textvariable=above, width=5)
+        e1.pack(side='left')
+        ttk.Label(row, text='≤').pack(side='left')
+        e2 = ttk.Entry(row, textvariable=below, width=5)
+        e2.pack(side='left')
+        for which, var, entry in (('above', above, e1), ('below', below, e2)):
+            entry.bind('<Return>',
+                       lambda e, i=t.id, w=which, v=var: self._alarm_thr(i, w, v))
+            entry.bind('<FocusOut>',
+                       lambda e, i=t.id, w=which, v=var: self._alarm_thr(i, w, v))
+        self.alarm_rows[t.id] = {'label': lbl, 'en': en,
+                                 'above': above, 'below': below}
+
+    def _alarm_toggled(self, tid, var):
+        """Per-tool enable checkbox: clear the visual state immediately too."""
+        t = self.mgr.get(tid)
+        if t is None:
+            return
+        t.alarm.enabled = bool(var.get())
+        if not t.alarm.enabled:
+            t.alarm.alarm_active = False
+
+    def _alarm_thr(self, tid, which, var):
+        """Apply an edited threshold; blank = disable that side, garbage =
+        revert to the last valid value."""
+        t = self.mgr.get(tid)
+        if t is None:
+            return
+        s = var.get().strip()
+        cur = t.alarm.above_c if which == 'above' else t.alarm.below_c
+        if not s:
+            val = None
+        else:
+            try:
+                val = float(s)
+            except ValueError:
+                var.set(self._fmt_thr(cur))
+                self._status(f'alarm: invalid threshold {s!r}')
+                return
+        if which == 'above':
+            t.alarm.above_c = val
+        else:
+            t.alarm.below_c = val
+
+    def _alarm_side(self, t):
+        """Which limit a tripped alarm crossed: 'above', 'below' or None."""
+        v = self.tool_vals.get(t.id)
+        tv = None if v is None else v.t
+        if tv is not None and tv == tv:                  # NaN-safe
+            if t.alarm.below_c is not None and tv <= t.alarm.below_c:
+                return 'below'
+            if t.alarm.above_c is not None and tv >= t.alarm.above_c:
+                return 'above'
+        return 'above' if t.alarm.above_c is not None else 'below'
+
+    def _alarm_cell(self, t, trip):
+        """Results-table alarm column: 'ALARM' while tripped, else the armed
+        limit (or '' when the alarm is off)."""
+        if trip:
+            return 'ALARM'
+        if t.alarm.enabled:
+            if t.alarm.above_c is not None:
+                return f'≥{t.alarm.above_c:g}'
+            if t.alarm.below_c is not None:
+                return f'≤{t.alarm.below_c:g}'
+        return ''
+
+    def _alarm_lim(self, t, side):
+        """Threshold label for the banner, e.g. '≥30' / '≤10'."""
+        if side == 'above' and t.alarm.above_c is not None:
+            return f'≥{t.alarm.above_c:g}'
+        if t.alarm.below_c is not None:
+            return f'≤{t.alarm.below_c:g}'
+        return ''
+
+    def _update_alarm_banner(self, banner, any_above):
+        """Camera-section banner listing every tripped alarm (B.3); hidden
+        again when nothing is tripped.  Change-guarded so it costs nothing
+        on the 25 Hz tick path."""
+        if banner:
+            txt = '⚠ ALARM: ' + ', '.join(banner)
+            if txt != self._banner_txt:
+                self._banner_txt = txt
+                self.alarm_lbl.config(
+                    text=txt, fg=ALARM_ABOVE if any_above else ALARM_BELOW)
+            if not self.alarm_lbl.winfo_ismapped():
+                self.alarm_lbl.pack(anchor='w', after=self.dev_lbl)
+        elif self._banner_txt is not None or self.alarm_lbl.winfo_ismapped():
+            self._banner_txt = None
+            self.alarm_lbl.pack_forget()
+
     def _tool_btn(self, row, key, text):
         """Mode button; relief shows the armed mode (A.3)."""
         b = tk.Button(row, text=text, width=6, relief=tk.RAISED, bd=1,
@@ -1067,8 +1282,12 @@ class App:
             v = self.tool_vals.get(t.id)
             col = TOOL_COLORS[t.kind]
             sel = (self.mgr.selected == t.id)
+            trip = t.alarm.enabled and t.alarm.alarm_active
+            if trip:                               # B.3: alarm recolours the tool
+                col = (ALARM_BELOW_RGB if self._alarm_side(t) == 'below'
+                       else ALARM_ABOVE_RGB)
             if t.kind in ('spot', 'hot', 'cold'):
-                self._tool_marker(d, t, v, col, sel)
+                self._tool_marker(d, t, v, col, sel, halo=trip)
             elif t.kind == 'box':
                 r0, c0, r1, c1 = t.corners()
                 pts = [self._rot_pos(r, c) for r in (r0, r1) for c in (c0, c1)]
@@ -1078,6 +1297,9 @@ class App:
                 x1, y1 = (max(cs) + 1) * UP - 1, (max(rs) + 1) * UP - 1
                 for c, wdt in (((0, 0, 0), 4), (col, 3 if sel else 2)):
                     d.rectangle([x0, y0, x1, y1], outline=c, width=wdt)
+                if trip:                           # alarm halo ring (B.3)
+                    d.rectangle([x0 - 5, y0 - 5, x1 + 5, y1 + 5],
+                                outline=col, width=2)
                 if sel:                           # resize handles at corners
                     for (rr, cc) in ((r0, c0), (r0, c1), (r1, c0), (r1, c1)):
                         x, y = self._disp(rr, cc)
@@ -1109,11 +1331,13 @@ class App:
                     d.text((mx + 8, my - 8), self._tool_label(t, v), fill=col,
                            font=self.font, stroke_width=2, stroke_fill=(0, 0, 0))
                 else:
-                    self._tool_marker(d, t, v, col, sel)
+                    self._tool_marker(d, t, v, col, sel, halo=trip)
 
-    def _tool_marker(self, d, t, v, col, sel=False):
+    def _tool_marker(self, d, t, v, col, sel=False, halo=False):
         """Point-style tool marker (spot/hot/cold/delta-without-refs)."""
         x, y = self._disp(t.row, t.col)
+        if halo:                                  # alarm ring (B.3)
+            d.rectangle([x - 9, y - 9, x + 9, y + 9], outline=col, width=2)
         if sel:
             d.rectangle([x - 7, y - 7, x + 7, y + 7], outline=(255, 255, 255),
                         width=2)
@@ -1123,7 +1347,8 @@ class App:
                stroke_width=2, stroke_fill=(0, 0, 0))
 
     def _refresh_table(self):
-        """A.5: sync the results table with the tool list + latest values."""
+        """A.5/B.3: sync the results table with the tool list, latest values
+        and alarm state (row tags + alarm cell + camera banner)."""
         tools = self.mgr.tools
         kids = self.table.get_children('')
         if len(kids) != len(tools) or \
@@ -1133,13 +1358,24 @@ class App:
             for t in tools:
                 self.table.insert('', 'end', iid=str(t.id),
                                   values=(t.kind, '', ''))
+        self._sync_alarm_rows()
         u = self.unit.get()
+        banner, any_above = [], False
         for t in tools:
             iid = str(t.id)
             self.table.item(iid, text=t.label or f'#{t.id}')
             self.table.set(iid, 'value', self._fmt_table_val(t, u))
-            alarm = (t.alarm.enabled and t.alarm.alarm_active)
-            self.table.set(iid, 'alarm', 'ALARM' if alarm else '')
+            trip = t.alarm.enabled and t.alarm.alarm_active
+            self.table.set(iid, 'alarm', self._alarm_cell(t, trip))
+            tags = ()
+            if trip:
+                side = self._alarm_side(t)
+                tags = ('alarm_below',) if side == 'below' else ('alarm_above',)
+                any_above = any_above or side == 'above'
+                lim = self._alarm_lim(t, side)
+                banner.append(f'{t.label or f"#{t.id}"} {lim}'.strip())
+            self.table.item(iid, tags=tags)
+        self._update_alarm_banner(banner, any_above)
         # keep the table selection in sync with the canvas selection
         want = {str(self.mgr.selected)} if self.mgr.selected is not None else set()
         cur = set(self.table.selection())
@@ -1284,6 +1520,7 @@ class App:
         self.drag = None
         self.delta_pick = None
         self.tool_vals = {}
+        self._alarm_gen += 1           # force the alarm rows to rebuild
         self._status(f'preset applied: {name} ({len(self.mgr.tools)} tools)')
 
     def _delete_preset(self):
@@ -1306,6 +1543,7 @@ class App:
         self.tool_vals = {}
         self.drag = None
         self.delta_pick = None
+        self._alarm_gen += 1           # force the alarm rows to rebuild
         self._set_tool_mode('select')
 
     def _draw_legend(self, lo, hi):

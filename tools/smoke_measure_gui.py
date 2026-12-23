@@ -1,10 +1,13 @@
-"""GUI smoke test for the measurement tools (no camera needed).
+"""GUI smoke test for the measurement tools + alarms (no camera needed).
 
 Drives src/thgmini.py's App with synthetic frames and fake canvas events:
 tool creation via click/drag, rotation invariance of sensor coords, table
-sync, preset round-trip, and the render path with all tool kinds present.
+sync, preset round-trip, the render path with all tool kinds present, and
+the step-3 alarm UI (per-tool rows, beep, row tags, banner, re-buzz
+cooldown, prefs persistence).
 Canvas pixel = sensor_display_coord * UP(=5); ev.x is the column axis.
 """
+import json
 import os
 import sys
 import numpy as np
@@ -151,7 +154,7 @@ def main():
     assert 'smoke' not in app.prefs.get('tool_presets', {})
     assert os.path.exists(SMOKE_PREFS), 'prefs not persisted'
 
-    # ---- alarm wiring (step 3 adds beep/visuals; state must flow to table)
+    # ---- alarm wiring: state must flow to the table alarm cell
     # NOTE: _apply_preset replaced app.mgr, so re-fetch the hot tool
     from measure import AlarmConfig
     hot2 = next(t for t in app.mgr.tools if t.kind == 'hot')
@@ -162,8 +165,109 @@ def main():
     assert any(app.table.set(r, 'alarm') == 'ALARM' for r in
                app.table.get_children('')), 'alarm cell not flagged'
 
+    # ---- step 3 (group B): alarm UI — rows, beep, tags, banner, cooldown
+    # deterministic pumping: no auto-reschedule, no real bell
+    app.root.after = lambda ms, fn=None: None
+    beeps = []
+    app.root.bell = lambda: beeps.append(1)
+
+    # use the app's own radiometric parameters so gray_of() round-trips
+    lev = L_env(app.ta.get(), app.refl.get(), app.eps.get())
+
+    def gray_of(plane):
+        return np.clip(np.rint(((plane + 273.15) ** 4 - lev) / slope + b),
+                       0, 65535).astype(np.uint16)
+
+    def pump(plane):
+        """One deterministic render+tick cycle (EMA smoothing bypassed)."""
+        app.ema = None
+        app.render(gray_of(plane))
+        app.tick()
+        root.update()
+
+    # fresh tool set: one spot with an above-alarm, driven cold/hot
+    app._clear_tools()
+    app._refresh_table()
+    assert not app.mgr.tools and not app.alarm_rows
+    sp = app.mgr.add('spot', row=50, col=50)
+    sp.alarm = AlarmConfig(enabled=True, above_c=50.0)
+    app.alarm_retrigger.set(999.0)          # long cooldown for the test
+    cold = T.copy(); cold[50, 50] = 25.0
+    hot = T.copy(); hot[50, 50] = 80.0
+
+    pump(cold)
+    assert sp.id in app.alarm_rows, 'alarm rows not built for new tool'
+    assert not beeps and not sp.alarm.alarm_active
+    assert app.table.set(str(sp.id), 'alarm') == '≥50', 'armed limit not shown'
+    pump(hot)
+    assert len(beeps) == 1, beeps                    # rising edge beeps once
+    assert sp.alarm.alarm_active
+    assert 'alarm_above' in app.table.item(str(sp.id), 'tags')
+    assert app.table.set(str(sp.id), 'alarm') == 'ALARM'
+    assert 'ALARM' in app.alarm_lbl.cget('text')
+    assert app.alarm_lbl.winfo_ismapped()
+    pump(hot)
+    assert len(beeps) == 1                          # sustained: no re-buzz yet
+    pump(cold)
+    assert not sp.alarm.alarm_active
+    assert 'alarm_above' not in app.table.item(str(sp.id), 'tags')
+    assert not app.alarm_lbl.winfo_ismapped()       # banner hidden again
+    pump(hot)
+    assert len(beeps) == 1                         # re-cross in cooldown: muted
+    assert sp.alarm.alarm_active                   # ...but still flagged
+
+    # per-tool row widgets drive the model
+    row = app.alarm_rows[sp.id]
+    row['above'].set('60')
+    app._alarm_thr(sp.id, 'above', row['above'])
+    assert sp.alarm.above_c == 60.0
+    row['above'].set('abc')
+    app._alarm_thr(sp.id, 'above', row['above'])
+    assert sp.alarm.above_c == 60.0                # invalid input reverted
+    row['en'].set(False)
+    app._alarm_toggled(sp.id, row['en'])
+    assert not sp.alarm.enabled and not sp.alarm.alarm_active
+
+    # global beep toggle + gap sync; gap 0 = pure edge (no cooldown games)
+    app.alarm_bell.set(False)
+    app.alarm_retrigger.set(0.0)
+    row['en'].set(True)
+    app._alarm_toggled(sp.id, row['en'])
+    assert sp.alarm.enabled
+    pump(cold)
+    pump(hot)
+    assert sp.alarm.alarm_active and len(beeps) == 1   # fired, bell off: silent
+    app.alarm_bell.set(True)
+    pump(cold)
+    pump(hot)
+    assert len(beeps) == 2                        # bell back on -> beeps again
+    app.alarm_retrigger.set(7.0)
+    app.tick()
+    assert all(t.alarm.retrigger_s == 7.0 for t in app.mgr.tools)
+
+    # below-limit side: the cold frame trips ≤30, row/banner go blue
+    row['above'].set('')
+    app._alarm_thr(sp.id, 'above', row['above'])
+    row['below'].set('30')
+    app._alarm_thr(sp.id, 'below', row['below'])
+    assert sp.alarm.above_c is None and sp.alarm.below_c == 30.0
+    pump(cold)
+    assert sp.alarm.alarm_active
+    assert 'alarm_below' in app.table.item(str(sp.id), 'tags')
+    assert app.alarm_lbl.cget('fg') == appmod.ALARM_BELOW
+    pump(hot)
+    assert not sp.alarm.alarm_active
+
+    # alarm settings persist with the rest of the prefs
+    app._save_prefs()
+    with open(SMOKE_PREFS) as f:
+        saved = json.load(f)
+    assert saved.get('alarm_bell') is True
+    assert saved.get('alarm_retrigger') == 7.0
+
     print('ok  gui smoke: click/drag creation, rotation invariance, render,')
-    print('    table sync, preset round-trip, alarm cell')
+    print('    table sync, preset round-trip, alarm rows/beep/tags/banner,')
+    print('    re-buzz cooldown, prefs persistence')
     print('GUI SMOKE PASS')
     root.destroy()
 
