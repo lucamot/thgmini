@@ -83,12 +83,15 @@ as of 2026-12-22):
       *Done 2026-12-22; live smoke check **unblocked** by the mode-switch work
       (branch `feat/mode-switch`): a fresh GW192A plug-in comes up radiometric;
       `_set_mode` flips video→radiometric if needed (fail-through). Phase 5
-      end-to-end validation PASSES (3/5 frames, temp mean 22.53 °C, sanity OK).
-      Remaining: the read-loop performance defect — true live frame stride is
-      19242 B, but `FRAME = 67724` causes a `del buf[:2]` spin (~7.3 s/frame
-      after the first). Fix pending (see Active blocker below).*
+      end-to-end validation PASSES, and the read-loop performance defect is
+      **fixed** (2026-12-23, `d00e999`): stride-agnostic `FrameScanner`
+      replaces the fixed-`FRAME` window — live GUI smoke: **250 frames / ~18 s
+      ≈ 12.5 fps sustained** (was ~7.3 s/frame), temp mean 22.80 °C, sanity OK.
+      The live stride is state-dependent (19242 B or 38484 B observed); the
+      scanner learns it from the wire.*
 - [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
-      results table, local params, presets (A.1–A.7). *Core value step.*
+      results table, local params, presets (A.1–A.7). *Core value step.
+      **Unblocked as of 2026-12-23** (Phase 5 + read-loop fix landed).*
 - [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
 - [ ] **Step 4** — display toolset: Span & Level, threshold mode, isotherms,
       histogram, scene presets (C.2–C.6).
@@ -115,24 +118,29 @@ as of 2026-12-22):
       `ifr_raw_pack_header` bit-packing hypothesis is **disproved** by live
       capture); re-exported from `thgmini.py`, read loop uses it; new
       `tests/test_radiometric_io.py`.
-      **Phase 5 — live end-to-end validation:** **PASSES but has a performance
-      defect to fix.** `/tmp/live_phase5.py` decoded 3/5 frames, gray mean
-      5364.1, temp mean 22.53 °C, sanity OK.  Root cause found (2026-12-23):
-      the true live frame stride is **19242 bytes** (hits at
-      `[0, 19242, 38484, 57726]`, deltas exactly 19242 — confirmed by exhaustive
-      scan `/tmp/diag_hits.py` and by USB-bus-reset test `/tmp/diag_reset.py`
-      showing 19242 is the camera's default persistent stride), but `thgmini
-      _read_loop` consumes `FRAME = 67724` (a capture-file-layout constant from
-      `7e9778b`, misapplied to the live stream). Result: `del buf[:2]` spin,
-      ~147k attempts / ~7.3 s per frame after the first. `/tmp/diag_framesize.py`
-      A/B: `FRAME=67724 → 4 frames, 13773 spins, 22.59 s`; `FRAME=19242 → 15
-      frames, 0 spins, 0.00 s`. Also confirmed: **`set_configuration()` corrupts
-      the radiometric stream** (`/tmp/diag_align.py`); thgmini's `_connect_direct`
-      correctly avoids it — never call it before streaming.
-      Fix decision pending user agreement (stride-agnostic read loop vs `FRAME`
-      change vs camera/state issue). Work on branch `feat/mode-switch`.
-      *Note: the radare2/ISUSB path in the original plan is superseded for the
-      mode switch; ISUSB remains mapped for other commands if ever needed.*
+      **Phase 5 done (2026-12-23, `d00e999`):** live end-to-end validation
+      PASSES and the read-loop performance defect is **fixed**.  Root cause
+      (earlier 2026-12-23 investigation): the live frame stride is **not**
+      `FRAME = 67724` (a capture-file-layout constant) — it is state-dependent
+      (**19242 B** measured in the morning; **38484 B** observed later the same
+      day), so the fixed-window loop drifted past its resync window and spun on
+      `del buf[:2]` (~7.3 s/frame after the first).  Fix: stride-agnostic
+      `radiometric_io.FrameScanner` (magic + grid check + decode gate → learns
+      stride from the wire → steady-state one-window decode; self-heals on
+      stride break; backlog bounded) — no hard-coded stride, `FRAME` untouched.
+      +7 offline resync tests; all six suites green.  **Live:** 10/10 frames in
+      0.9 s (417 KB/s), temp mean 22.80 °C, sanity OK; GUI smoke (`--arm`):
+      250 frames / ~18 s ≈ **12.5 fps sustained**, render loop kept up.  The
+      38484-B state carries an extra undecodable raw gray region at +20040
+      (secondary readout, correctly ignored) — whether it is a usable second
+      frame is an open question for group F, not blocking.  Also confirmed:
+      **`set_configuration()` corrupts the radiometric stream**
+      (`/tmp/diag_align.py`); thgmini's `_connect_direct` correctly avoids it —
+      never call it before streaming.  *Note: the radare2/ISUSB path in the
+      original plan is superseded for the mode switch; ISUSB remains mapped for
+      other commands if ever needed.*
+
+      **Blocker cleared — step 2 (measurement tools) is unblocked.**
 
 ## To be done
 

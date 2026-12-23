@@ -4,6 +4,93 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (Phase 5 fix) — stride-agnostic FrameScanner read loop; Phase 5 CLEARED
+
+**What changed:** `src/radiometric_io.py` (`FrameScanner`), `src/thgmini.py`
+(`_read_loop` rewired), `tests/test_radiometric_io.py` (+7 offline cases) —
+commit `d00e999`.
+
+- **The fix:** `radiometric_io.FrameScanner` — pure, stride-agnostic live
+  frame scanner.  Finds frame starts via the transfer-header magic (`02 81`)
+  + a 3-block header-grid check (+1002/+2004, kills mid-frame false
+  positives) + the gray-band decode gate; **learns the stride from two
+  consecutive starts**; steady state = decode one stride-sized window per
+  frame.  Self-heals on stride break (mode change / corruption → rescan +
+  relock); backlog bounded at `MAX_BUF` (2 MiB).  `thgmini._read_loop` now
+  just feeds the scanner (video-mode warning + 25-frame logging kept).  No
+  hard-coded stride — `FRAME = 67724` stays untouched (capture-file layout).
+- **Live-validated (pre-commit):** `/tmp/live_scanner_check.py` — GW192A
+  `37b4:0102`, mode radiometric, 384840 B / 420 reads in 0.9 s → **10/10
+  frames**, leftover buf 0 B, 417 KB/s; gray mean 5374.1, temp mean
+  **22.80 °C** (19.51–33.85) over 92160 px, sanity OK, EXIT=0.
+- **GUI smoke check PASSED (real app):** `timeout 22 .venv/bin/python
+  src/thgmini.py --arm` → `iface 1 claimed — streaming`, camera GW192A ·
+  `37b4:0102` · sn EA4522267, **250 frames in ~18 s ≈ 12.5 fps sustained**
+  (old loop: ~7.3 s/frame after the first ≈ 0.14 fps), render loop kept up
+  (`hb main alive live=0q/1q`, no backlog), no crash.  This also closes the
+  step-1 live-smoke guardrail for the read/render path.
+- **Tests:** +7 `FrameScanner` cases in `tests/test_radiometric_io.py`
+  (5-frame 19242-B live-stride replay, 4096-B chunked feed, leading garbage
+  + stray magics, mid-stream start, video-mode interlude rescan/relock,
+  67724-B capture-layout regression guard, empty feeds + `MAX_BUF` bound).
+  **All six suites green.**
+
+**Stride variability finding (important):** the camera was in a **38484-B
+stride state** during this session's validation (the morning's
+investigation measured 19242 B — the camera's stride is *state-dependent*,
+not fixed).  38484 = 2×19242, but it is **not** two old-format frames:
+`[19 blocks = 19038 B framed plane (decodes ✓)] [1002 B zero block]
+[18432 B raw gray region at +20040 — secondary readout, last 4 rows
+zeroed, mean ≈5219, fails the decode gate → ignored] [12 B transition
+ending `02 82`]`.  The scanner learned 38484 from the wire and produced
+valid radiometry regardless — **this is exactly what validated the
+stride-agnostic design** (handles both states; no hard-coding either).
+Open question for later (group F territory, not blocking step 2): whether
+the raw region is a usable second frame (would double fps).
+
+**Tree state:** branch `feat/mode-switch`, HEAD `d00e999` (+ this docs
+commit), working tree clean.  Camera connected, radiometric, idle.
+
+**Next steps (in order):**
+
+1. **Roadmap step 2 — measurement tools** (A.1–A.7): `src/measure.py`
+   Tool/MeasurementManager model first (pure, offline-testable), then
+   canvas interaction, render integration, results table, presets.
+   Critical path — alarms (step 3) and capture (step 6) hang off it.
+2. Interactive palette/invert/units click-through in the live GUI (the
+   step-1 guardrail is closed for the read/render path; the controls were
+   verified offline on synthetic frames — a human pass is still nice).
+3. Optional: characterize the 38484-state raw region (second frame?) and
+   whether the stride state can be forced back to 19242 (mode/reset
+   experiments); scratch scripts: `/tmp/diag_stride.py`, `/tmp/diag_region.py`,
+   `/tmp/diag_planes.py`, `/tmp/diag_raw2.py`, `/tmp/live_scanner_check.py`.
+
+**Gotchas (this session):**
+- **The live stride varies with camera state (19242 vs 38484 B).**  Never
+  hard-code either; `FrameScanner` learns it.  The 38484 state carries an
+  undecodable raw gray region at +20040 (zeros in rows 92–95) — the decode
+  gate correctly rejects it.
+- `decode_frame`'s window is `FRAME` (67724) bytes but only the first
+  19038 B (19 blocks) matter for the plane — extra bytes are harmless.
+- Transition bytes differ per state (`02 80`/`02 83` at 19242-stride;
+  `02 82` at the end of a 38484 stride) — don't scan for them.
+- GUI smoke: `--arm` auto-connects 300 ms after launch; status log at
+  `/tmp/thgmini_status.log`; `timeout` kill → exit 124 is expected.
+
+**How to verify:**
+```
+.venv/bin/python tests/test_offline.py     # expect ALL OFFLINE TESTS PASS
+.venv/bin/python tests/test_thermal.py
+.venv/bin/python tests/test_usb_protocol.py
+.venv/bin/python tests/test_devices_mode.py
+.venv/bin/python tests/test_set_mode.py
+.venv/bin/python tests/test_radiometric_io.py
+# live end-to-end (camera connected):
+.venv/bin/python /tmp/live_scanner_check.py    # expect 10/10 frames, sane °C
+timeout 22 .venv/bin/python src/thgmini.py --arm   # GUI smoke; check
+# tail /tmp/thgmini_status.log for "streaming: N frames" at ~12.5 fps
+```
+
 ## 2026-12-23 (Phase 5 investigation) — read-loop resync/alignment performance bug root-caused; live frame stride found
 
 **What changed:** no product code changed this session — investigation only, via scratch scripts in `/tmp`.

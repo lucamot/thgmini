@@ -191,7 +191,15 @@ Phase 5.
 **Exit:** synthetic radiometric frames decode to the exact input plane;
 existing `test_offline.py` + `test_thermal.py` untouched and green.
 
-## Phase 5 — Live validation (needs the physical GW192A)
+## Phase 5 — Live validation (needs the physical GW192A) — ✅ DONE 2026-12-23
+
+> **Status (2026-12-23, `d00e999`):** exit criteria met and exceeded. Live
+> end-to-end passes: mode check/switch (`_set_mode`, fast path) → claim →
+> radiometric stream → `decode_frame` → render. The fixed-`FRAME` read loop
+> was found defective (live stride is state-dependent, 19242/38484 B ≠ 67724)
+> and replaced by the stride-agnostic `radiometric_io.FrameScanner`; GUI smoke
+> sustains **~12.5 fps** (250 frames / ~18 s), temp mean 22.80 °C, sanity OK;
+> all six offline suites green. Details: HANDOVER 2026-12-23 (Phase 5 fix).
 
 1. Re-plug camera; run `tools/boot_listener.py 300` first as a baseline
    (patience >60 s for the post-boot EBUSY window).
