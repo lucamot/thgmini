@@ -80,10 +80,13 @@ as of 2026-12-22):
 - [x] **Step 0** — module refactor: `thermal.py`, `measure.py`, `scenes.py`,
       `radiometric_io.py` (plan §1). *Gate: D1 confirmed — done 2026-12-22.*
 - [x] **Step 1** — quick wins: °F/K units (C.7), extra palettes + inversion (C.1).
-      *Done 2026-12-22; live smoke check **blocked** — the GW192A currently
-      enumerates in UVC **video** mode (YUY2/NV12), so `Live` gets no decodable
-      radiometric plane. Diagnosis in [HANDOVER.md](HANDOVER.md) (2026-12-22
-      late entry). Diagnostic aid `tools/boot_listener.py` added (uncommitted).*
+      *Done 2026-12-22; live smoke check **unblocked** by the mode-switch work
+      (branch `feat/mode-switch`): a fresh GW192A plug-in comes up radiometric;
+      `_set_mode` flips video→radiometric if needed (fail-through). Phase 5
+      end-to-end validation PASSES (3/5 frames, temp mean 22.53 °C, sanity OK).
+      Remaining: the read-loop performance defect — true live frame stride is
+      19242 B, but `FRAME = 67724` causes a `del buf[:2]` spin (~7.3 s/frame
+      after the first). Fix pending (see Active blocker below).*
 - [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
       results table, local params, presets (A.1–A.7). *Core value step.*
 - [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
@@ -97,8 +100,8 @@ as of 2026-12-22):
 **Active blocker (must clear before step-1 live smoke / step 2):**
 
 - [~] **Implement GW192A mode switch + radiometric frame parser** — phased plan:
-      **[MODE_SWITCH_PLAN.md](MODE_SWITCH_PLAN.md)**. **Phase 0 (mechanism) is
-      now resolved empirically (2026-12-23):** the mode switch is a plain UVC
+      **[MODE_SWITCH_PLAN.md](MODE_SWITCH_PLAN.md)**. **Phase 0 (mechanism)**
+      resolved empirically (2026-12-23): the mode switch is a plain UVC
       probe-blob control (`wIndex=1`, mode in blob bytes [2:4]) — **not** ISUSB/
       login/AES (see HANDOVER 2026-12-23 empirical + USB_PROTOCOL_RE.md).
       **Phase 1 done (2026-12-23, `a90c9de`):** `src/usb_protocol.py` +
@@ -111,8 +114,23 @@ as of 2026-12-22):
       — live-verified strip-header → 96×96 `<u2` plane decode (the plan's
       `ifr_raw_pack_header` bit-packing hypothesis is **disproved** by live
       capture); re-exported from `thgmini.py`, read loop uses it; new
-      `tests/test_radiometric_io.py`.  Remaining: **5** live GW192A end-to-end
-      validation. Work on branch `feat/mode-switch`.
+      `tests/test_radiometric_io.py`.
+      **Phase 5 — live end-to-end validation:** **PASSES but has a performance
+      defect to fix.** `/tmp/live_phase5.py` decoded 3/5 frames, gray mean
+      5364.1, temp mean 22.53 °C, sanity OK.  Root cause found (2026-12-23):
+      the true live frame stride is **19242 bytes** (hits at
+      `[0, 19242, 38484, 57726]`, deltas exactly 19242 — confirmed by exhaustive
+      scan `/tmp/diag_hits.py` and by USB-bus-reset test `/tmp/diag_reset.py`
+      showing 19242 is the camera's default persistent stride), but `thgmini
+      _read_loop` consumes `FRAME = 67724` (a capture-file-layout constant from
+      `7e9778b`, misapplied to the live stream). Result: `del buf[:2]` spin,
+      ~147k attempts / ~7.3 s per frame after the first. `/tmp/diag_framesize.py`
+      A/B: `FRAME=67724 → 4 frames, 13773 spins, 22.59 s`; `FRAME=19242 → 15
+      frames, 0 spins, 0.00 s`. Also confirmed: **`set_configuration()` corrupts
+      the radiometric stream** (`/tmp/diag_align.py`); thgmini's `_connect_direct`
+      correctly avoids it — never call it before streaming.
+      Fix decision pending user agreement (stride-agnostic read loop vs `FRAME`
+      change vs camera/state issue). Work on branch `feat/mode-switch`.
       *Note: the radare2/ISUSB path in the original plan is superseded for the
       mode switch; ISUSB remains mapped for other commands if ever needed.*
 

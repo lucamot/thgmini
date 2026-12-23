@@ -4,6 +4,54 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-23 (Phase 5 investigation) — read-loop resync/alignment performance bug root-caused; live frame stride found
+
+**What changed:** no product code changed this session — investigation only, via scratch scripts in `/tmp`.
+
+- **Phase 5 end-to-end validation PASSED** (`/tmp/live_phase5.py`): found GW192A `37b4:0102` exact match / claimed iface 1 / current mode radiometric / read 285420 bytes in 310 reads (12.9s) → **decoded 3/5 frames** / gray mean=5364.1 min=5290 max=5860 / temp mean=22.53 °C min=20.46 max=35.48 (27648 px over 3 frames) / sanity: OK - plausible room temperature / EXIT=0.
+- **The read-loop spin IS a real defect in `thgmini._read_loop`** (confirmed byte-for-byte identical replica in `/tmp/diag_logic.py`): `decode_frame` hits every **19242** bytes in a fresh capture, but the loop consumes `FRAME = 67724` — not a multiple of 19242 → misalignment beyond the `range(0, 64, 2)` resync window (max 63 B, even offsets) → `del buf[:2]` spin (~147k attempts / ~7.3 s per frame after the first). `/tmp/diag_framesize.py` A/B on one 300654-B capture: `FRAME=67724 → 4 frames, 13773 del[:2]-spins, 22.59 s`; `FRAME=19242 → 15 frames, 0 spins, 0.00 s`.
+- **TRUE LIVE STRIDE = 19242 B** (`/tmp/diag_hits.py`): exhaustive scan of every even shift on a fresh 140706-B capture (36492 shifts in 1.78 s) → hits `[0, 19242, 38484, 57726]`, deltas exactly `[19242, 19242, 19242]`. `decode_frame` succeeds every 19242 bytes.
+- **19242 is the camera's DEFAULT persistent stride** (`/tmp/diag_reset.py`, invasive USB bus reset): pre-reset cap=231906 hits=12 common deltas [(19242, 11)]; post-reset `dev.reset()` + re-claim + radiometric re-check cap=251148 hits=13 common deltas [(19242, 12)]. So 19242 is NOT a transient state — it's the device's default.
+- **`set_configuration()` corrupts the radiometric bulk stream** (`/tmp/diag_align.py`, 4-way matrix × 140 KB capture each, shifts 0..2004): `clean` (detach+claim) → HIT shift=0 gray=5368.3; `mode_get` (thgmini's actual path) → HIT shift=0 gray=5368.1; `set_config` → NO HIT (band=`C`, mean=5305 [0,60000]); `both` → NO HIT (band=`C`). Thgmini's `_connect_direct` correctly avoids `set_configuration()` — confirmed by reading `src/thgmini.py` L218-292. **Never call `set_configuration()` before streaming.**
+- **Frame format confirmed** (`/tmp/diag_struct.py`): `02 81` headers on a 1002-B grid `0, 1002, …, 19038` (19 blocks), then a gap to `38484` (delta 19446) with transition `00 00 00 00 02 83 02 80` at ~19236–19241 immediately before the next frame at 19242. Open arithmetic: 19×1002=19038; 19242−19038=204; 19242−18432(PLANE)=810; 19446=19242+204.
+- **`FRAME = 67724` provenance**: first commit `7e9778b:src/thgmini.py:27` — `FRAME = 67724  # bytes per bulk frame in the capture file layout`. `grep -rn "19242" src docs tests tools` → **zero hits**. `docs/TEMPERATURE.md` L69-80: "67×1002 + 590 = 67724 B" — attributed to `capture_bulk.py`.
+- **`capture_bulk.py` recovered from commit `6d8b522`** (`git show 6d8b522:src/capture_bulk.py`): macOS/Linux bulk dumper; does **full UVC probe+commit** (`SET_CUR` probe wValue=0x0100 **plus commit** wValue=0x0200) before dumping; writes `/tmp/bulk_raw.bin`; logs to `/tmp/race.log`. Thgmini's `_set_mode`/`_connect_direct` do NOT do a commit — they flip the mode blob only. The 67724-B rich capture-file layout likely comes from the committed/negotiated state; today's live stream is the 19242-B compact stream.
+- **No surviving capture files**: repo `find` for `*.bin`/`*.raw`/`*.cap` >50k → none; `/tmp/ins.bin` only 4 bytes; nothing in `~/Downloads`.
+
+**Tree state:** branch `feat/mode-switch`, 10 commits beyond `dev`, HEAD `751ea42`, working tree clean (all product work committed). Camera currently connected and radiometric (`37b4:0102`, serial `EA4522267`, port `1-4`). All six test suites green (`test_offline`, `test_thermal`, `test_usb_protocol`, `test_devices_mode`, `test_set_mode`, `test_radiometric_io`).
+
+**Next steps (in order):**
+
+1. **Decide the fix** with the user (read-loop made stride-agnostic vs `FRAME` change vs camera/state issue) — investigation is done, no code yet.
+2. **Implement as one logical change** (stride-agnostic read loop recommended: try `decode_frame` on any FRAME-sized window, resync by scanning, keep `del buf[:2]` fallback).
+3. **Add an offline multi-frame resync test** (replay capture logic over a static buffer with hits every 19242 B).
+4. **Re-run all six suites** — keep everything green.
+5. **Commit** as `thgmini: <what changed>`, then a docs-only commit referencing the new code hash.
+6. **Re-run `/tmp/live_phase5.py`** — confirm throughput closer to raw stream rate (~466 KB/s, ~7 fps burst).
+7. **Document Phase 5** in `docs/HANDOVER.md` + `docs/STATUS.md`; update `docs/MODE_SWITCH_PLAN.md` Phase 5 status.
+8. **Optional cleanup:** scratch artifacts in `/tmp` (`capture_frame.py`, `live_phase5.py`, `diag_*.py`, `probe_mode.py`, logs); `tools/probe_mode.py` `gone()` uses non-existent pyusb `Device.is_attached`.
+
+**Gotchas (this session):**
+- `usb.core.Context()` does not exist in pyusb — use module-level `usb.core.find`.
+- `dev.reset()` re-enumeration: iface 1 can be EBUSY ~44 s post-reset; poll patiently.
+- Writing the video blob re-enumerates into a transitional state — radiometric direction only.
+- `decode_frame` returns numpy array — use `is not None`, never truthiness.
+- `FRAME`/`67724` is load-bearing across `thermal.py`, `radiometric_io.py`, `thgmini.py`, `decode_live_bulk.py`, `live_thermo.py`, `devices.py`, `tests/test_offline.py`, `TEMPERATURE.md`, `DEVICES.md` — any stride change must be scoped carefully, not blind. Capture-file tools (`decode_live_bulk.py`, `live_thermo.py`) use their **own** `dlb.FRAME = 67724`; only the live path (`thermal.FRAME` → `radiometric_io` → `thgmini._read_loop`) is affected.
+- `tests/test_offline.py` fixture builds a **67724-B** synthetic frame ("67 full blocks + 590-B partial") and asserts `len(fr) == m.FRAME` — encodes the capture-file layout, not the live wire size. Changing `thermal.FRAME` requires updating this fixture.
+- `devices.frame_size: int = 67724` is declared but **not read anywhere** in product code (only `tools/probe_device.py` scans it).
+
+**How to verify:**
+```
+.venv/bin/python tests/test_offline.py     # expect ALL OFFLINE TESTS PASS
+.venv/bin/python tests/test_thermal.py
+.venv/bin/python tests/test_usb_protocol.py
+.venv/bin/python tests/test_devices_mode.py
+.venv/bin/python tests/test_set_mode.py
+.venv/bin/python tests/test_radiometric_io.py
+# live end-to-end (camera connected):
+.venv/bin/python /tmp/live_phase5.py       # expect decoded >=1 frames, sane °C
+```
+
 ## 2026-12-23 (Phase 4) — radiometric_io.decode_frame() live frame decoder
 
 **What changed:** `src/radiometric_io.py` + `src/thgmini.py` +
