@@ -11,5 +11,10 @@ venv/
 *.mp4
 *.log
 
+# RE targets (large binaries — THG Start iOS app; kept out of the repo)
+Applications/
+thg.ipa.zip
+*.ipa
+
 # editor / os
 .DS_Store
