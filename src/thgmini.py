@@ -36,7 +36,8 @@ from thermal import (FRAME, W, H, PLANE, MODELS, L_env, T4, make_lut,
                      THG_LUT_B64, UNITS, fmt_t)
 # live frame decode lives in radiometric_io.py (mode-switch Phase 4); the names
 # are re-exported here so the read loop and tests/test_offline.py keep working
-from radiometric_io import strip_headers, plane_of, decode_frame
+from radiometric_io import (strip_headers, plane_of, decode_frame,
+                            FrameScanner)
 
 UP = 5                 # preview upscale
 VIEW = W * UP          # 480
@@ -290,7 +291,10 @@ class Live:
         return False
 
     def _read_loop(self, dev, usb):
-        buf = bytearray()
+        # Stride-agnostic scanning lives in radiometric_io.FrameScanner: the
+        # live frame stride (19242 B) differs from FRAME (the 67724-B
+        # capture-file layout constant), so a fixed window drifted and spun.
+        scanner = FrameScanner()
         n = 0
         total = 0
         t0 = time.time()
@@ -304,7 +308,7 @@ class Live:
                 self._log(f'read error {e!r} — stream died (UVCAssistant '
                           f'reclaim?); click Connect to retry')
                 return
-            buf += bytes(chunk)
+            planes = scanner.feed(chunk)
             total += len(chunk)
             # Data is flowing but nothing decodes: the camera is stuck in its
             # 8-bit UVC video mode instead of the radiometric one.  A fresh
@@ -316,21 +320,11 @@ class Live:
                           'the camera looks stuck in 8-bit video mode; '
                           'unplug it, wait a few seconds, and replug to get '
                           'radiometric streaming back')
-            while len(buf) >= FRAME + 64:
-                hit = -1
-                for shift in range(0, 64, 2):          # resync on grid drift
-                    g = decode_frame(bytes(buf[shift:shift + FRAME]))
-                    if g is not None:
-                        hit = shift
-                        break
-                if hit >= 0:
-                    self.out.append(g)
-                    del buf[:hit + FRAME]
-                    n += 1
-                    if n % 25 == 0:
-                        self._log(f'streaming: {n} frames')
-                else:
-                    del buf[:2]
+            for g in planes:
+                self.out.append(g)
+                n += 1
+                if n % 25 == 0:
+                    self._log(f'streaming: {n} frames')
 
 
 # ---------------------------------------------------------------- GUI

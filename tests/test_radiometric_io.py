@@ -91,6 +91,134 @@ def test_never_raises_on_garbage():
     print('ok  decode_frame: no raise on malformed / garbage input')
 
 
+# ------------------------------------------------- FrameScanner (Phase 5 fix)
+
+LIVE_STRIDE = 19242        # GW192A default live radiometric stride (B)
+LIVE_BLOCKS = 19           # 19 * 1002 = 19038 B of blocks + 204 B gap
+
+
+def build_live_frame(plane_bytes, gap=b'\x00' * 204):
+    """Live wire layout at the 19242-B stride: 19 header+payload blocks
+    (19038 B) followed by a 204-B inter-frame gap.  The 96x96 plane is the
+    first 18432 B of the stripped payload (rest = zero filler + gap)."""
+    assert len(plane_bytes) == PLANE, len(plane_bytes)
+    pay = plane_bytes + b'\x00' * (LIVE_BLOCKS * 1000 - PLANE)
+    fr = b''.join(HDR + pay[i * 1000:(i + 1) * 1000]
+                  for i in range(LIVE_BLOCKS))
+    assert len(fr) == LIVE_BLOCKS * 1002, len(fr)
+    return fr + gap
+
+
+def distinct_planes(n):
+    """n distinct in-band gray planes for round-trip comparison."""
+    return [((np.arange(W * H) + 137 * i) % 4000 + 3000).astype('<u2')
+            for i in range(n)]
+
+
+def test_scanner_live_stride_whole():
+    """Replay: whole-buffer feed of 19242-B-stride frames -> all decode."""
+    sc = rio.FrameScanner()
+    planes = distinct_planes(5)
+    stream = b''.join(build_live_frame(p.tobytes()) for p in planes)
+    out = sc.feed(stream)
+    assert len(out) == 5, f'expected 5 frames, got {len(out)}'
+    for got, want in zip(out, planes):
+        assert np.array_equal(got, want.reshape(H, W)), 'plane mismatch'
+    assert sc.stride == LIVE_STRIDE, sc.stride
+    assert len(sc.buf) == 0, f'buffer not drained: {len(sc.buf)} B'
+    print('ok  FrameScanner: 5 live-stride frames (19242 B) -> exact planes')
+
+
+def test_scanner_chunked_feed():
+    """Frames split across small reads still decode exactly, no duplicates."""
+    sc = rio.FrameScanner()
+    planes = distinct_planes(4)
+    stream = b''.join(build_live_frame(p.tobytes()) for p in planes)
+    out = []
+    for i in range(0, len(stream), 4096):
+        out += sc.feed(stream[i:i + 4096])
+    assert len(out) == 4, f'expected 4 frames, got {len(out)}'
+    for got, want in zip(out, planes):
+        assert np.array_equal(got, want.reshape(H, W)), 'plane mismatch'
+    print('ok  FrameScanner: 4096-B chunked feed -> exact planes, no dupes')
+
+
+def test_scanner_leading_garbage():
+    """Random junk (incl. stray header magics) before the stream is skipped."""
+    sc = rio.FrameScanner()
+    rng = np.random.default_rng(7)
+    junk = rng.bytes(10240)
+    for pos in (100, 5000, 9999):               # stray magics in the junk
+        junk = junk[:pos] + HDR + junk[pos + 2:]
+    planes = distinct_planes(3)
+    stream = junk + b''.join(build_live_frame(p.tobytes()) for p in planes)
+    out = sc.feed(stream)
+    assert len(out) == 3, f'expected 3 frames, got {len(out)}'
+    for got, want in zip(out, planes):
+        assert np.array_equal(got, want.reshape(H, W)), 'plane mismatch'
+    assert sc.stride == LIVE_STRIDE
+    print('ok  FrameScanner: leading garbage + stray magics -> clean lock')
+
+
+def test_scanner_midstream_start():
+    """Connecting mid-frame: the partial frame is skipped, the next full
+    frame locks the stride (mid-block candidates fail the decode gate)."""
+    sc = rio.FrameScanner()
+    planes = distinct_planes(5)
+    stream = b''.join(build_live_frame(p.tobytes()) for p in planes)
+    out = sc.feed(stream[5000:])                # mid frame 0
+    assert len(out) == 4, f'expected frames 1-4, got {len(out)}'
+    for got, want in zip(out, planes[1:]):
+        assert np.array_equal(got, want.reshape(H, W)), 'plane mismatch'
+    assert sc.stride == LIVE_STRIDE, sc.stride
+    print('ok  FrameScanner: mid-stream start -> partial frame skipped, '
+          'stride 19242 relocked')
+
+
+def test_scanner_stride_change_self_heals():
+    """A stream that stops decoding (video mode) then returns to radiometric
+    must rescan and relock the new stride."""
+    sc = rio.FrameScanner()
+    live = distinct_planes(2)
+    sc.feed(b''.join(build_live_frame(p.tobytes()) for p in live))
+    assert sc.stride == LIVE_STRIDE
+    video = b''.join(build_frame(np.full(W * H, 30000, dtype='<u2').tobytes())
+                     for _ in range(10))        # out-of-band, never decodes
+    assert sc.feed(video) == [], 'video-mode data decoded as radiometric'
+    planes = distinct_planes(3)
+    out = sc.feed(b''.join(build_live_frame(p.tobytes()) for p in planes))
+    assert len(out) == 3, f'expected 3 frames after recovery, got {len(out)}'
+    for got, want in zip(out, planes):
+        assert np.array_equal(got, want.reshape(H, W)), 'plane mismatch'
+    assert sc.stride == LIVE_STRIDE
+    print('ok  FrameScanner: video-mode interlude -> rescan + relock')
+
+
+def test_scanner_capture_layout_stride():
+    """The 67724-B capture-file layout still decodes through the scanner
+    (regression guard for the FRAME constant the capture tools use)."""
+    sc = rio.FrameScanner()
+    planes = distinct_planes(3)
+    stream = b''.join(build_frame(p.tobytes()) for p in planes)
+    out = sc.feed(stream)
+    assert len(out) == 3, f'expected 3 frames, got {len(out)}'
+    for got, want in zip(out, planes):
+        assert np.array_equal(got, want.reshape(H, W)), 'plane mismatch'
+    assert sc.stride == FRAME, sc.stride
+    print('ok  FrameScanner: 67724-B capture layout -> exact planes')
+
+
+def test_scanner_bounds_and_empty():
+    """Short feeds are no-ops; an undecodable stream cannot grow unbounded."""
+    sc = rio.FrameScanner()
+    assert sc.feed(b'') == []
+    assert sc.feed(HDR) == []
+    rng = np.random.default_rng(1)
+    sc.feed(rng.bytes(3 * sc.MAX_BUF))          # pure noise, nothing decodes
+    assert len(sc.buf) <= sc.MAX_BUF, f'backlog unbounded: {len(sc.buf)} B'
+    print('ok  FrameScanner: empty feeds safe, backlog bounded at MAX_BUF')
+
+
 def main():
     for fn in (test_roundtrip_exact,
                test_consistent_with_strip_plus_plane,
@@ -98,7 +226,14 @@ def main():
                test_video_mode_rejected,
                test_empty_and_truncated,
                test_all_zeros_rejected,
-               test_never_raises_on_garbage):
+               test_never_raises_on_garbage,
+               test_scanner_live_stride_whole,
+               test_scanner_chunked_feed,
+               test_scanner_leading_garbage,
+               test_scanner_midstream_start,
+               test_scanner_stride_change_self_heals,
+               test_scanner_capture_layout_stride,
+               test_scanner_bounds_and_empty):
         fn()
     print('ALL RADIOMETRIC_IO TESTS PASS')
 
