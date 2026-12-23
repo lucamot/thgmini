@@ -38,6 +38,22 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   ([GAP_ANALYSIS.md](GAP_ANALYSIS.md)), detailed implementation plan for groups
   A/B/C/D/F ([IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)), desirable-path
   roadmap ([ROADMAP.md](ROADMAP.md)), agent instructions ([AGENTS.md](../AGENTS.md)).
+- **RE of vendor app (THG Start.app) — strings/symbol level complete (2026-12-22):**
+  - App = **rebranded HIKMICRO Viewer** (`PM_HIKMICROViewer_AppCmp_iOS`); SDK =
+    **`HCUSBSDK`** (Hikvision USB SDK).
+  - **Transport:** UVC (libuvc, statically linked) + custom **ISUSB** protocol
+    (`CommHead{...}` + login/AES handshake).
+  - **Mode-switch commands identified:** `USB_THERMOMETRY_MODE` (**2032 get /
+    2033 set**) = video↔radiometric; `THERMOMETRY_STREAM_ENCODE_PARAM`
+    (**2129/2130**) = `stream_with_raw`, `image_mode`, `temp_range_idx`,
+    `raw_upload_interval`; `USB_SET_VIDEO_PARAM` / `SetAllVideoParam`.
+  - **Radiometric frame format:** NOT plain u16 plane — `Raw Data Info Header`
+    + `ifr_raw_pack_header` (bit-packed, `occupyBits`/`validBits`, separate
+    `tmDataLen` temperature segment, `gainVal`, possibly compressed).
+  - **Root cause of 0-frames bug:** thgmini never sends mode commands; camera
+    stays in **UVC video** (YUY2/NV12) → `plane_of()` rejects payload. Even in
+    radiometric mode, thgmini's frame parser assumption is wrong (bit-packed,
+    not plain u16).
 
 ## To do
 
@@ -49,9 +65,8 @@ as of 2026-12-22):
 - [x] **Step 1** — quick wins: °F/K units (C.7), extra palettes + inversion (C.1).
       *Done 2026-12-22; live smoke check **blocked** — the GW192A currently
       enumerates in UVC **video** mode (YUY2/NV12), so `Live` gets no decodable
-      radiometric plane. Diagnosis + next steps in
-      [HANDOVER.md](HANDOVER.md) (2026-12-22 late entry). Diagnostic aid
-      `tools/boot_listener.py` added (uncommitted).*
+      radiometric plane. Diagnosis in [HANDOVER.md](HANDOVER.md) (2026-12-22
+      late entry). Diagnostic aid `tools/boot_listener.py` added (uncommitted).*
 - [ ] **Step 2** — measurement tools: spots/box/line/delta, drag interaction,
       results table, local params, presets (A.1–A.7). *Core value step.*
 - [ ] **Step 3** — alarms: above/below per tool, visual + beep (B).
@@ -61,6 +76,22 @@ as of 2026-12-22):
       τ + IR-window compensation (F). *Parallel track; regression-guarded.*
 - [ ] **Step 6** — capture & review: radiometric JPEG save, gallery, re-edit,
       basic annotations, watermark (D.1–D.6). *Gate: D2 confirmed.*
+
+**Active blocker (must clear before step-1 live smoke / step 2):**
+
+- [ ] **Recover exact UVC control bytes for mode switch** (disassembly):
+  - `ConvertData<USB_THERMOMETRY_MODE>` at `0x10224b65f` → trace to
+    `CUsbDriverLibusb::DoControlDataSyncDetached` for `byRequestType`/`byRequest`/
+    `wValue`/`Sub-function`/`wIndex`/`dwDataLen`.
+  - Mangled `CUsbCommandConfig<2033>` at `0x102407310` → ISUSB `dwCommand`.
+  - `CUsbProtocolISUSB::PackageSendData`/`CheckHeadValid` → `CommHead` struct,
+    login (`INTER_AES_KEY_REQ`), AES handshake.
+  - **Tool:** radare2 (REA/Ghidra timed out on 98 MB binary). Anchors confirmed.
+
+- [ ] **Implement ISUSB mode-switch + `ifr_raw_pack_header` parser** in
+  `src/devices.py` / `src/usb_protocol.py` / `src/radiometric_io.py`.
+
+- [ ] **Test on live camera** (re-plug, re-arm `tools/boot_listener.py` with >60 s).
 
 ## To be done
 

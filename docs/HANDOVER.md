@@ -4,6 +4,98 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-22 (RE + disassembly decision) — RE complete at strings level; pivoting to radare2 disassembly for exact wire bytes
+
+**Current focus:** finish the protocol implementation by recovering the **exact UVC control-transfer bytes** and ISUSB login/handshake sequence needed to switch the GW192A into radiometric mode and parse its bit-packed frames.
+
+**Decision:** The strings/symbol-level RE of `THG Start.app` is complete and fully mapped (see prior session entry). The remaining unknowns are **code immediates** (UVC `byRequestType`/`byRequest`/`wValue`/`wIndex` for `DoControlDataSyncDetached`, ISUSB `CommHead` byte layout, `dwCommand` for cmd 2033, AES handshake). **REA/Ghidra timed out** on the 98 MB binary. **Pivoting to radare2** (available, fast, full timing control) to disassemble the mode-switch code paths.
+
+**What's known (from strings/symbols, prior session):**
+- App = HIKMICRO Viewer (`PM_HIKMICROViewer_AppCmp_iOS`), SDK = `HCUSBSDK`.
+- Transport = UVC (libuvc, statically linked) + ISUSB (`CommHead{...}` + login/AES).
+- Mode switch: `USB_THERMOMETRY_MODE` (cmd **2032 get / 2033 set**) + `THERMOMETRY_STREAM_ENCODE_PARAM` (**2129/2130**).
+- Radiometric frames: `Raw Data Info Header` + `ifr_raw_pack_header` (bit-packed, `occupyBits`/`validBits`, separate `tmDataLen` temperature segment, `gainVal`, possibly compressed).
+- Device detection: `USB_THERMAL_UVC_V20_TYPE` / `USB_ACS_ISUSB_TYPE` (VID 0x37B4, PID 0x0102/0x0106).
+
+**What we still need (disassembly targets):**
+1. `ConvertData<USB_THERMOMETRY_MODE>` at **`0x10224b65f`** (log string: "ConvertData<USB_THERMOMETRY_MODE>, send buffer n...") → trace to `CUsbDriverLibusb::DoControlDataSyncDetached` to extract the literal `byRequestType`/`byRequest`/`wValue`/`Sub-function`/`wIndex`/`dwDataLen`.
+2. Mangled `CUsbCommandConfig<2033, tagUSB_THERMOMETRY_MODE>::Excute` at **`0x102407310`** (or `0x1067a1869`/`0x1067a1896`) → ISUSB `dwCommand` for 2033.
+3. Command-name table at **`0x102242761`** ("BASIC_PARAM USB_THERMOMETRY_MODE...") → enumerate all cmd IDs near it.
+4. `CUsbProtocolISUSB::PackageSendData` / `CheckHeadValid` / `ConvertData<INTER_*>` → `CommHead` struct layout, login (`INTER_AES_KEY_REQ`), AES handshake.
+
+**radare2 anchors confirmed working:**
+- Binary loads (exit 0), string search fast; "encrypted data" errors are benign (opaque sections skipped).
+- r2pipe available in `.venv` for scripted analysis.
+
+**Tree state:** branch `dev`, no product code changes. Strings artifacts at `/tmp/main.strings` etc. `tools/boot_listener.py` untracked. Camera physically absent.
+
+**Next actions (in order):**
+1. Disassemble the four anchors above with radare2/r2pipe; extract control bytes, CommHead layout, login sequence.
+2. Write a Python prototype `set_thermometry_mode()` (pyusb + ISUSB `CommHead` builder + login stub) in `src/devices.py` or a new `src/usb_protocol.py`.
+3. Implement `ifr_raw_pack_header` parser in `src/radiometric_io.py` (bit-packing + `tmDataLen` temp segment).
+4. Test on camera once re-plugged (re-arm `tools/boot_listener.py` with >60 s patience).
+
+**Gotchas:** `DoControlDataSyncDetached` logs `byRequestType[0x%02x], byRequest[0x%02x], wValue[0x%04x], Sub-function[0x%02x], wIndex[0x%04x]` — these exact format strings are in the binary and will reveal the values at the call sites. The ISUSB `dwCommand` is the `tagUSB_*` cmd ID (2033), but the `CommHead` framing (version/length/check) must be right. Camera dies on USB unplug (no battery).
+
+## 2026-12-22 (RE session) — reverse-engineered THG Start.app: camera protocol mapped
+
+**Current focus:** RE of the official vendor app (`Applications/THG Start.app`,
+decrypted iOS IPA) to learn how it drives the camera — motivated by the 0-frames
+live bug. **Analysis only; no product code changed.**
+
+**Headline: the app is a rebranded HIKMICRO Viewer; the camera protocol is fully
+mapped (strings/symbol level).**
+
+- **THG Start** (`com.guardExpert.otherStart`) = **HIKMICRO Viewer** (build path
+  `PM_HIKMICROViewer_AppCmp_iOS`, symbol `ods_HIKMICROViewer_Abstract_THG_Start`,
+  Flutter channel `hikChannel`, Bonjour `_hik_micro._tcp`). Camera SDK =
+  **`HCUSBSDK`** (Hikvision USB SDK; namespaces `HCUSBSDK::AccessCommand`,
+  `CUsbProtocol*`, `CUsbDriverLibuvc`).
+- **Transport:** UVC (libuvc) + a custom **ISUSB protocol** on top. ISUSB frame =
+  `CommHead{wHeadLen, byHeadVersion, dwLength, dwCommand, dwDataLen, dwUserID,
+  dwSessionID, byNumOfTransData}` + payload; login (`tagUSB_USER_LOGIN_INFO`) +
+  AES key exchange (`INTER_AES_KEY_REQ`, `INTER_ENCRYPT_AND_CHKSUM`).
+- **Commands:** `CUsbCommandConfig<cmdId, tagUSB_*>` (~558 IDs recovered).
+  **Mode-switch commands identified:** **`USB_THERMOMETRY_MODE` (2032 get /
+  2033 set)** = video↔radiometric; **`INTER_THERAML_THERMOMETRY_STREAM_ENCODE_PARAM`
+  (2129/2130)** = radiometric stream config (`stream_with_raw`, `image_mode`,
+  `temp_range_idx`, `raw_upload_interval`); `USB_SET_VIDEO_PARAM` /
+  `CUsbDriverLibuvc::InitGetStream/SetAllVideoParam` (format/res/fps).
+- **Radiometric frame = NOT a plain u16 plane:** a `Raw Data Info Header`
+  (`IMAGE_RAW_DATA_MAGIC_HEAD`, `Decompose_Raw_Data_Info_Header`) +
+  **`ifr_raw_pack_header{w,h,headerSize,totalLen,rawTotLen,tmDataLen,gainVal,
+  occupyBits,validBits,viType,zoom…}`** — **bit-packed** raw (`occupyBits`/
+  `validBits`) + a **separate temperature-data segment** (`tmDataLen`) +
+  `gainVal`, possibly compressed (`unCompress`). Super-resolved 96×96→192×256
+  via TSR/NPU (`AISuperResHelper`).
+
+**Root cause of the 0-frames bug (confirmed):** thgmini never sends the mode
+commands, so the camera stays in **UVC video** (YUY2/NV12) → `plane_of()` →
+`None` → 0 frames. And even in radiometric mode the "plain 96×96 u16 plane at a
+fixed offset" assumption is **wrong** — the real format is bit-packed raw + a
+temperature-data segment. **Fixing live capture = implement ISUSB + login +
+mode-switch + a Raw-Data-Info-Header parser (substantial work).**
+
+**Tree state:** branch `dev`, **no code changes** (pure RE). Strings artifacts
+(regenerable): `/tmp/main.strings` (308k lines, main 98 MB binary),
+`/tmp/app.strings` (Dart), `/tmp/chi.strings`. `tools/boot_listener.py` still
+untracked. Camera is **physically absent** (re-plug needed for live tests).
+
+**Next steps (need user direction):** (1) **disassemble** (REA/Ghidra/otool) the
+mode commands' `Excute()` + `CUsbDriverLibuvc::DoControlDataSyncDetached` to
+recover the **exact UVC control bytes** (byRequestType/byRequest/wValue/wIndex),
+CommHead byte layout, login sequence, and `THERMOMETRY_MODE`/`temp_ctrl_cfg`
+values; (2) **implement** the ISUSB mode-switch + frame parser in thgmini; (3)
+optionally write a full `docs/CAMERA_PROTOCOL.md` reference.
+
+**Gotchas:** the exact control-transfer bytes are code immediates, **not** in
+strings — only disassembly recovers them; the command IDs (2032/2033, 2129/2130)
+are `dwCommand` values, **not** UVC request codes. Some protocol details are
+**[inferred]** (login requirement, transport endpoint). The app also bundles
+HCNetSDK + SADP/ISAPI activation XML — those are the **network/IP-camera** path,
+not USB. `C_HI_Framework` is a UI module manager, **not** the camera SDK (red
+herring, ruled out).
+
 ## 2026-12-22 (late) — live-camera debugging: GW192A is in UVC **video** mode, not radiometric
 
 **Current focus:** the camera connects and `iface 1` *can* be claimed in the
@@ -85,7 +177,7 @@ power-cycle `iface 1` is **EBUSY for ~44 s** and the camera then
 - At ~44 s after re-plug the camera **disconnected** ("No such device"); it was
   then completely absent (no device, no `/dev/video*`, interfaces unbound).
   **Unclear whether the user unplugged it or the firmware crashed / power-cycled
-  — confirm with the user.**
+  on its own — confirm with the user.**
 - Contrast: in the *settled* state (camera plugged a while) iface 1 was freely
   claimable and streamed video at 346 KB/s. So **boot ≠ settled**.
 - Earlier, right after the 16:26:41 re-enumeration, a **transient** was caught
