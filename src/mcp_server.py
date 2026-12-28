@@ -150,12 +150,115 @@ def create_server(session=None):
     def sample_region(row: int, col: int, row2: int, col2: int) -> dict:
         return sess.sample_region(row, col, row2, col2)
 
+    # ------------------------------------------------------------ M2 tools
+    @server.tool(description='Add a measurement tool: spot / box / line / '
+                    'delta / hot / cold. (row, col) are displayed coords as '
+                    'seen in snapshot(); omit both for frame-centre '
+                    'auto-placement. Returns the new tool id.')
+    def add_tool(kind: str, row: int | None = None,
+                 col: int | None = None, label: str | None = None) -> dict:
+        return sess.add_tool(kind, row=row, col=col, label=label)
+
+    @server.tool(description='Select a tool (drives highlight/selection in '
+                    'snapshots).')
+    def select_tool(tool_id: int) -> dict:
+        return sess.select_tool(tool_id)
+
+    @server.tool(description='Move a tool by a displayed (dr, dc) offset '
+                    '(rotation-aware).')
+    def move_tool(tool_id: int, dr: int, dc: int) -> dict:
+        return sess.move_tool(tool_id, dr, dc)
+
+    @server.tool(description='Set the second endpoint / drag handle of a box '
+                    'or line (displayed coords).')
+    def set_tool_end(tool_id: int, row: int, col: int) -> dict:
+        return sess.set_tool_end(tool_id, row, col)
+
+    @server.tool(description='Set both corners of a box/line (displayed '
+                    'coords).')
+    def set_tool_rect(tool_id: int, r0: int, c0: int,
+                      r1: int, c1: int) -> dict:
+        return sess.set_tool_rect(tool_id, r0, c0, r1, c1)
+
+    @server.tool(description='Point a delta tool at two other tools (ids).')
+    def set_tool_refs(tool_id: int, ref_a: int | None = None,
+                      ref_b: int | None = None) -> dict:
+        return sess.set_tool_refs(tool_id, ref_a, ref_b)
+
+    @server.tool(description='Per-tool radiometric overrides (emissivity / '
+                    'ambient / reflected temp); None clears back to global.')
+    def set_tool_params(tool_id: int, eps: float | None = None,
+                        ta: float | None = None,
+                        refl: float | None = None) -> dict:
+        return sess.set_tool_params(tool_id, eps=eps, ta=ta, refl=refl)
+
+    @server.tool(description='Delete a tool.')
+    def remove_tool(tool_id: int) -> dict:
+        return sess.remove_tool(tool_id)
+
+    @server.tool(description='Remove every tool (and alarm events).')
+    def clear_tools() -> dict:
+        return sess.clear_tools()
+
+    @server.tool(description='The results table as JSON: every tool id, '
+                    'label, current value in the display unit (+ °C), area '
+                    'extremes and alarm state.')
+    def read_table() -> dict:
+        return sess.read_table()
+
+    @server.tool(description='Per-tool alarm: enable, above/below °C limits, '
+                    'retrigger_s rate-limit, beep flag.')
+    def set_alarm(tool_id: int, enabled: bool | None = None,
+                  above_c: float | None = None, below_c: float | None = None,
+                  retrigger_s: float | None = None,
+                  beep: bool | None = None) -> dict:
+        return sess.set_alarm(tool_id, enabled=enabled, above_c=above_c,
+                              below_c=below_c, retrigger_s=retrigger_s,
+                              beep=beep)
+
+    @server.tool(description='Global alarm settings: buzzer on/off and the '
+                    're-buzz gap (s) applied to every tool.')
+    def set_alarm_globals(beep: bool | None = None,
+                          retrigger: float | None = None) -> dict:
+        return sess.set_alarm_globals(beep=beep, retrigger=retrigger)
+
+    @server.tool(description='Poll and drain the alarm event queue: fired / '
+                    'cleared transitions with tool + value (the agent\'s '
+                    'replacement for the GUI alarm banner).')
+    def alarm_events() -> dict:
+        return sess.alarm_events()
+
+    # ------------------------------------------------------------ M2 presets
+    @server.tool(description='Save the current tool set as a named preset '
+                    '(persisted in ~/.thgmini.json).')
+    def save_preset(name: str) -> dict:
+        return sess.save_preset(name)
+
+    @server.tool(description='Apply a saved preset (replaces the tool set).')
+    def apply_preset(name: str) -> dict:
+        return sess.apply_preset(name)
+
+    @server.tool(description='Delete a saved preset.')
+    def delete_preset(name: str) -> dict:
+        return sess.delete_preset(name)
+
+    @server.tool(description='List saved preset names.')
+    def list_presets() -> dict:
+        return sess.list_presets()
+
     return server
 
 
 def main(argv=None):
-    server = create_server()
-    server.run('stdio')
+    sess = Session()
+    server = create_server(sess)
+    try:
+        server.run('stdio')
+    finally:
+        # release the libusb claim (and reap the read thread) before the
+        # interpreter finalises libusb — otherwise the daemon worker can
+        # race libusb_exit and segfault at shutdown
+        sess.disconnect()
 
 
 if __name__ == '__main__':

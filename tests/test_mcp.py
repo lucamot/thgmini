@@ -301,6 +301,93 @@ def test_sampling():
     print('ok  sampling: point/region stats + rotation-aware geometry')
 
 
+def test_tools_and_table():
+    s = uniform_session()
+    assert s.connect(wait_s=5.0)['ok']
+    r = s.add_tool('spot', 30, 30)
+    assert r['ok'] and r['id'] == 1
+    assert not s.add_tool('blob')['ok']
+    b = s.add_tool('box', 10, 10)
+    assert s.set_tool_rect(b['id'], 10, 10, 50, 60)['ok']
+    tbl = s.read_table()
+    assert tbl['ok'] and len(tbl['rows']) == 2
+    spot_row = tbl['rows'][0]
+    box_row = tbl['rows'][1]
+    p = s.sample_point(30, 30)
+    assert spot_row['value_c'] == p['value_c'], 'table must match the plane'
+    assert box_row['area'] == 41 * 51
+    assert box_row['min_c'] == box_row['max_c']     # uniform plane
+    # rotation-aware move: at rot=90 a displayed (5, 0) move is sensor (0, +5)
+    s.set_display(rot=90)
+    mv = s.move_tool(1, 5, 0)
+    assert mv['ok'] and (mv['sensor_row'], mv['sensor_col']) == (30, 35), mv
+    # delta refs + removal clearing them
+    d = s.add_tool('delta', 40, 40)
+    assert s.set_tool_refs(d['id'], 1, 2)['ok']
+    assert not s.set_tool_refs(1, 1, 2)['ok']       # spot takes no refs
+    dv = s.read_table()['rows'][2]
+    assert dv['value_c'] == 0.0                     # uniform plane: A - B = 0
+    s.remove_tool(2)
+    dv = s.read_table()['rows'][1]                  # delta is now row 1
+    assert dv['value_c'] is None                    # ref cleared -> no value
+    # per-tool override shifts the reading
+    base = s.read_table()['rows'][0]['value_c']
+    assert s.set_tool_params(1, eps=0.5)['ok']
+    ov = s.read_table()['rows'][0]['value_c']
+    assert ov != base
+    assert not s.set_tool_params(1, eps=5.0)['ok']
+    # select + snapshot with overlays still renders
+    assert s.select_tool(1)['ok']
+    assert s.snapshot_png()[:4] == b'\x89PNG'
+    s.disconnect()
+    print('ok  tools: add/move/rect/refs/overrides + table matches plane')
+
+
+def test_alarms():
+    s = uniform_session()
+    assert s.connect(wait_s=5.0)['ok']
+    avg = s.frame_stats()['avg_c']
+    tid = s.add_tool('spot', 48, 48)['id']
+    s.set_alarm(tid, enabled=True, above_c=avg + 10)
+    s.frame_stats()
+    assert s.alarm_events()['events'] == []         # not tripped yet
+    assert s.set_alarm(tid, above_c=avg - 10)['ok']
+    s.frame_stats()                                 # advances alarm state
+    evs = s.alarm_events()['events']
+    assert [e['event'] for e in evs] == ['fire'], evs
+    assert evs[0]['tool'] == tid and evs[0]['above'] is True
+    assert s.alarm_events()['events'] == []         # drained
+    s.set_alarm(tid, above_c=avg + 10)
+    s.frame_stats()
+    evs = s.alarm_events()['events']
+    assert [e['event'] for e in evs] == ['clear'], evs
+    # globals persist + validate
+    g = s.set_alarm_globals(retrigger=5.0)
+    assert g['ok'] and g['retrigger_s'] == 5.0
+    assert not s.set_alarm_globals(retrigger=-1)['ok']
+    assert s.set_alarm(tid, retrigger_s=-1)['ok'] is False
+    s.disconnect()
+    print('ok  alarms: fire/clear events, drain, globals validation')
+
+
+def test_presets():
+    s = uniform_session()
+    assert s.connect(wait_s=5.0)['ok']
+    s.add_tool('spot', 20, 20)
+    s.add_tool('box', 40, 40)
+    assert s.save_preset('panel')['tools'] == 2
+    assert not s.save_preset('')['ok']
+    assert s.list_presets()['presets'] == ['panel']
+    assert s.clear_tools()['ok']
+    assert s.read_table()['rows'] == []
+    assert s.apply_preset('panel')['tools'] == 2
+    assert s.delete_preset('panel')['ok']
+    assert s.list_presets()['presets'] == []
+    assert not s.apply_preset('nope')['ok']
+    s.disconnect()
+    print('ok  presets: save/apply/delete round-trip via prefs')
+
+
 if __name__ == '__main__':
     test_camera_list()
     test_connect_status_disconnect()
@@ -313,4 +400,7 @@ if __name__ == '__main__':
     test_set_display()
     test_snapshot()
     test_sampling()
+    test_tools_and_table()
+    test_alarms()
+    test_presets()
     print('ALL MCP TESTS PASS')

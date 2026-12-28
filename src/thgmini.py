@@ -356,6 +356,11 @@ class Live:
             except Exception as e:
                 # Read errors climb the same ladder as stalls (iOS
                 # noteReadFailure): reconnect while the ladder allows it.
+                # But once stop is set we are shutting down — don't start a
+                # re-claim against a libusb context that is about to exit
+                # (segfault at interpreter shutdown otherwise).
+                if self.stop.is_set():
+                    return
                 self._log(f'read error {e!r}')
                 if not recover_full():
                     return
@@ -394,8 +399,10 @@ class Live:
                           'radiometric streaming back')
 
             # ~1 Hz watchdog tick: UI hint first, then the recovery ladder.
+            # Skipped once stop is set: a restart started during shutdown
+            # races the libusb context teardown.
             t = time.time()
-            if t - last_tick >= 1.0:
+            if t - last_tick >= 1.0 and not self.stop.is_set():
                 last_tick = t
                 if not hint_shown and watchdog.is_past_hint(t):
                     hint_shown = True
