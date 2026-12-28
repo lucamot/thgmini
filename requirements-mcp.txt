@@ -1,0 +1,4 @@
+# Optional extra for the MCP server (docs/MCP_PLAN.md M0/M3):
+#   pip install -r requirements-mcp.txt
+# The GUI and every test suite work without it.
+mcp>=2.4

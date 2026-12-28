@@ -101,6 +101,7 @@ class Live:
         self.dev_info = ''       # camera id line, filled once the race wins
         self.profile = None
         self.exact = True
+        self.dev = None          # claimed device handle (for the MCP session)
 
     def _log(self, m):
         self.status(m)
@@ -125,6 +126,7 @@ class Live:
                 self.on_done()
             return
         vid, pid, serial = read_ids(dev)
+        self.dev = dev           # expose the claimed handle (session.set_mode)
         self.dev_info = id_text(self.profile, vid, pid, self.exact, serial)
         self._log(f'camera: {self.dev_info}')
         try:
