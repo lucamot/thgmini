@@ -49,6 +49,9 @@ from PIL import Image
 from thermal import (W, H, MODELS, L_env, T4, make_lut, UNITS, fmt_t, fmt_dt)
 from measure import MeasurementManager, map_pos, unmap_pos, TOOL_COLORS, KINDS
 import devices as dev_mod
+from radiometric_io import (encode as rad_encode, decode as rad_decode,
+                            T_from as rad_T_from,
+                            list_gallery as rad_list_gallery)
 # Live is the headless claim + read loop (see module docstring); thgmini also
 # hosts open_recorder (ffmpeg pipe) used by M3's record_start/stop.  tkinter is
 # import-safe headless (tests/test_set_mode.py proves it), so importing here is
@@ -390,6 +393,10 @@ class Session:
                     {'event': 'clear', 'tool': t.id, 'label': t.label,
                      'kind': t.kind, 'at': round(time.time(), 3)})
             self._alarm_prev[t.id] = t.alarm.alarm_active
+        # video recording (M3): one rendered frame per NEW plane, as the
+        # GUI's per-tick _rec_frame pipe
+        if gray is not None:
+            self._rec_feed()
         return True
 
     def _need_plane(self):
@@ -631,6 +638,156 @@ class Session:
     def list_presets(self):
         return {'ok': True,
                 'presets': sorted((self.prefs.get('tool_presets') or {}).keys())}
+
+    # ------------------------------------------------------------ M3 capture
+    def outdir(self):
+        """Save directory — the shared ~/.thgmini.json 'outdir' with the GUI."""
+        d = os.path.expanduser(self.prefs.get('outdir') or '~/Downloads')
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def _stamp(self):
+        return time.strftime('%Y%m%d_%H%M%S')
+
+    def _rec_stop(self):
+        """Close the ffmpeg pipe and reap it (GUI _rec_stop parity)."""
+        p = self.rec_proc
+        self.rec_proc = None
+        if getattr(self, '_rec_pump_stop', None) is not None:
+            self._rec_pump_stop.set()
+            t = getattr(self, '_rec_pump_thread', None)
+            if t is not None and t.is_alive():
+                t.join(timeout=2.0)
+        if p is None:
+            return None
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=10)
+        except Exception:
+            p.kill()
+        return p
+
+    def _rec_feed(self):
+        """One VIEWxVIEW rgb24 frame into the ffmpeg pipe (GUI _rec_frame
+        parity).  Called once per NEW plane from _refresh while recording."""
+        if self.rec_proc is None:
+            return
+        img = self.render_image(overlay=False, refresh=False)
+        if img is None:
+            return
+        if img.size != (VIEW, VIEW):
+            img = img.resize((VIEW, VIEW))
+        try:
+            self.rec_proc.stdin.write(img.tobytes())
+            self.rec_n += 1
+        except OSError:
+            self.rec_proc = None
+            self._note_status('recorder died mid-stream — clip may be '
+                              'truncated')
+
+    def save_jpg(self, overlay: bool = True):
+        """Colourized preview (tools/OSD/legend as configured) -> JPG in the
+        save dir; returns the full path (the status-line contract)."""
+        bad = self._need_plane()
+        if bad:
+            return bad
+        img = self.render_image(overlay=overlay)
+        path = os.path.join(self.outdir(), f'thgmini_{self._stamp()}.jpg')
+        img.save(path, quality=92)
+        self._note_status(f'saved {path}')
+        return {'ok': True, 'path': path}
+
+    def save_radiometric_jpg(self):
+        """D2: the raw gray plane + the active calibration/meta as an
+        APP2-embedded JPEG — reopenable losslessly via read_save()."""
+        bad = self._need_plane()
+        if bad:
+            return bad
+        meta = {'version': 1, 'calib': self.calib,
+                'slope': self._slope, 'b': self._b,
+                'eps': self.eps, 'ta': self.ta, 'refl': self.refl,
+                'palette': self.palette, 'unit': self.unit,
+                'ts': time.time(), 'cam': self.dev_info,
+                'annotations': []}
+        path = os.path.join(self.outdir(), f'thgmini_rad_{self._stamp()}.jpg')
+        with open(path, 'wb') as f:
+            f.write(rad_encode(self.last_gray, meta))
+        self._note_status(f'saved radiometric {path}')
+        return {'ok': True, 'path': path, 'meta': meta}
+
+    def record_start(self):
+        """Start an MP4 recording (ffmpeg rawvideo pipe, as the GUI)."""
+        if self.rec_proc is not None:
+            return {'ok': False, 'error': 'already recording'}
+        path = os.path.join(self.outdir(), f'thgmini_{self._stamp()}.mp4')
+        try:
+            self.rec_proc = open_recorder(path)
+        except (OSError, FileNotFoundError) as e:
+            self.rec_proc = None
+            return {'ok': False, 'error': f'record unavailable: {e}'}
+        self.rec_path = path
+        self.rec_n = 0
+        # pump thread: the GUI's App.tick() role — tick _refresh at ~25 Hz so
+        # new planes get rendered into the ffmpeg pipe while nobody polls
+        self._rec_pump_stop = threading.Event()
+        self._rec_pump_thread = threading.Thread(
+            target=self._rec_pump_loop, daemon=True)
+        self._rec_pump_thread.start()
+        self._note_status(f'recording video to {path}')
+        return {'ok': True, 'path': path}
+
+    def _rec_pump_loop(self):
+        while self.rec_proc is not None and not self._rec_pump_stop.is_set():
+            self._refresh()
+            time.sleep(0.04)
+
+    def record_stop(self):
+        p = self.rec_proc
+        if p is None:
+            return {'ok': False, 'error': 'not recording'}
+        path, n = self.rec_path, self.rec_n
+        self._rec_stop()
+        self._note_status(f'recording saved: {n} frames to {path}')
+        return {'ok': True, 'path': path, 'frames': n}
+
+    def list_saves(self):
+        """Gallery listing of the save dir: name/path/mtime/size/radiometric,
+        newest-first (names carry a %Y%m%d_%H%M%S timestamp)."""
+        d = self.outdir()
+        return {'ok': True, 'dir': d, 'saves': rad_list_gallery(d)}
+
+    def read_save(self, path):
+        """Reopen a save (full path or a name inside the save dir):
+        radiometric -> stats + the current tools re-evaluated over the
+        stored plane; plain JPG -> file info only."""
+        p = path if os.path.exists(path) else os.path.join(self.outdir(), path)
+        if not os.path.exists(p):
+            return {'ok': False, 'error': f'no such save: {path}'}
+        plane, meta = rad_decode(p)
+        if plane is None:
+            return {'ok': True, 'path': p, 'radiometric': False,
+                    'size': os.path.getsize(p)}
+        T = rad_T_from(plane, meta)
+        stats = {'max_c': round(float(T.max()), 2),
+                 'min_c': round(float(T.min()), 2),
+                 'cen_c': round(float(T[H // 2, W // 2]), 2),
+                 'avg_c': round(float(T.mean()), 2)}
+        tools = []
+        if self.mgr.tools:
+            params = {'eps': meta.get('eps', self.eps),
+                      'ta': meta.get('ta', self.ta),
+                      'refl': meta.get('refl', self.refl),
+                      'slope': meta.get('slope'), 'b': meta.get('b')}
+            vals = self.mgr.values(T, plane, params)
+            for t in self.mgr.tools:
+                v = vals.get(t.id)
+                tools.append({'id': t.id, 'kind': t.kind, 'label': t.label,
+                              'value_c': round(v.t, 2) if v else None})
+        return {'ok': True, 'path': p, 'radiometric': True, 'meta': meta,
+                'stats': stats, 'tools': tools}
 
     # ------------------------------------------------------------ M1: radiometry
     def set_calibration(self, eps=None, ta=None, refl=None):
@@ -891,11 +1048,15 @@ class Session:
             tv += step
         return out
 
-    def render_image(self, overlay=True):
+    def render_image(self, overlay=True, refresh=True):
         """The headless App.render: palette LUT + rotation/mirror + IR-enhance
         + markers/OSD/tools/legend.  Returns a PIL image (optionally with the
-        legend gutter).  overlay=False gives the bare thermal image."""
-        bad = self._need_plane()
+        legend gutter).  overlay=False gives the bare thermal image.
+        refresh=False renders from the cached plane (used by _rec_feed, which
+        runs inside _refresh — going through _need_plane would recurse)."""
+        bad = self._need_plane() if refresh else (
+            None if self._T is not None
+            else {'ok': False, 'error': 'no frame yet — connect first'})
         if bad:
             return None
         T = self._T

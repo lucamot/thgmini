@@ -246,6 +246,41 @@ def create_server(session=None):
     def list_presets() -> dict:
         return sess.list_presets()
 
+    # ------------------------------------------------------------ M3 capture
+    @server.tool(description='Save the colourized preview as a JPG in the '
+                    'save dir (overlay=False = bare thermal image). '
+                    'Returns the full path.')
+    def save_jpg(overlay: bool = True) -> dict:
+        return sess.save_jpg(overlay=overlay)
+
+    @server.tool(description='Save a radiometric JPEG (raw gray plane + '
+                    'calibration embedded in an APP2 segment, D2) — '
+                    'reopenable losslessly with read_save.')
+    def save_radiometric_jpg() -> dict:
+        return sess.save_radiometric_jpg()
+
+    @server.tool(description='Start recording an MP4 (ffmpeg rawvideo pipe, '
+                    'as the GUI). Needs ffmpeg on PATH; one frame per live '
+                    'frame.')
+    def record_start() -> dict:
+        return sess.record_start()
+
+    @server.tool(description='Stop the recording and close the MP4. '
+                    'Returns path + frame count.')
+    def record_stop() -> dict:
+        return sess.record_stop()
+
+    @server.tool(description='List the save dir (gallery): name/path/mtime/'
+                    'size/radiometric, newest-first.')
+    def list_saves() -> dict:
+        return sess.list_saves()
+
+    @server.tool(description='Reopen a save (full path or a name inside the '
+                    'save dir): radiometric files return meta + stats and '
+                    'the current tools re-evaluated over the stored plane.')
+    def read_save(path: str) -> dict:
+        return sess.read_save(path)
+
     return server
 
 

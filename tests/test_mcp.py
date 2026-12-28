@@ -10,6 +10,8 @@ import asyncio
 import json
 import sys
 import os
+import tempfile
+import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 import usb.core
@@ -112,12 +114,12 @@ class FakeUSB:
         self.util = FakeUtil()
 
 
-def make_session(n_frames=3, plane=None):
+def make_session(n_frames=3, plane=None, prefs_path=None):
     if plane is None:
         plane = gray_plane()
     stream = b''.join(build_frame(plane.tobytes()) for _ in range(n_frames))
     return Session(usb=FakeUSB([FakeDev(stream)]),
-                   prefs_path='/tmp/thgmini_mcp_test_prefs.json')
+                   prefs_path=prefs_path or '/tmp/thgmini_mcp_test_prefs.json')
 
 
 def test_camera_list():
@@ -388,6 +390,60 @@ def test_presets():
     print('ok  presets: save/apply/delete round-trip via prefs')
 
 
+def test_capture_and_review():
+    """M3: save_jpg / save_radiometric_jpg / record / gallery / read_save."""
+    import radiometric_io
+    tmp = tempfile.mkdtemp(prefix='thgmini_cap_')
+    pp = os.path.join(tmp, 'prefs.json')
+    with open(pp, 'w') as f:
+        json.dump({'outdir': tmp}, f)
+    s = make_session(prefs_path=pp)
+    assert s.connect(wait_s=5.0)['ok']
+
+    r = s.save_jpg()
+    assert r['ok'] and os.path.exists(r['path'])
+    jpg_path = r['path']
+    r = s.save_radiometric_jpg()
+    assert r['ok'] and os.path.exists(r['path'])
+    rad_path = r['path']
+    assert r['meta']['calib'] == 'display' and r['meta']['annotations'] == []
+    # lossless: the stored plane is the live raw gray plane, byte for byte
+    plane, meta = radiometric_io.decode(rad_path)
+    assert np.array_equal(plane, s.last_gray)
+    assert meta['slope'] == r['meta']['slope']
+    # T_from reproduces the live calibration
+    T = radiometric_io.T_from(plane, meta)
+    assert abs(float(T.max()) - float(s._T.max())) < 1e-6
+
+    # recording: ffmpeg pipe, one frame per live frame
+    r = s.record_start()
+    assert r['ok'] and r['path'].endswith('.mp4')
+    assert not s.record_start()['ok']              # double start rejected
+    time.sleep(0.7)
+    s.frame_stats()                                # pump the plane cache
+    r = s.record_stop()
+    assert r['ok'] and r['frames'] >= 1 and os.path.exists(r['path'])
+    assert not s.record_stop()['ok']               # double stop rejected
+
+    ls = s.list_saves()
+    names = [e['name'] for e in ls['saves']]
+    assert os.path.basename(jpg_path) in names
+    assert os.path.basename(rad_path) in names
+    rad_entries = [e for e in ls['saves'] if e['radiometric']]
+    assert len(rad_entries) == 1                   # probe flags only the rad one
+
+    # tools over the stored plane (re-analysis without the camera)
+    s.add_tool('spot', 20, 20)
+    rs = s.read_save(os.path.basename(rad_path))
+    assert rs['radiometric'] and rs['stats']['max_c'] >= rs['stats']['min_c']
+    assert len(rs['tools']) == 1 and rs['tools'][0]['value_c'] is not None
+    rs2 = s.read_save(os.path.basename(jpg_path))
+    assert rs2['radiometric'] is False and rs2['size'] > 0
+    assert not s.read_save('nope.jpg')['ok']
+    s.disconnect()
+    print('ok  capture: jpg/rad save, record, gallery, read_save re-analysis')
+
+
 if __name__ == '__main__':
     test_camera_list()
     test_connect_status_disconnect()
@@ -403,4 +459,5 @@ if __name__ == '__main__':
     test_tools_and_table()
     test_alarms()
     test_presets()
+    test_capture_and_review()
     print('ALL MCP TESTS PASS')

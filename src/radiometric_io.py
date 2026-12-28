@@ -26,9 +26,9 @@ Live-frame decoding (implemented — mode-switch Phase 4, docs/MODE_SWITCH_PLAN.
       B, the capture-file layout constant), which is what the old fixed-window
       read loop got wrong; see HANDOVER 2026-12-23 (Phase 5 fix).
 
-Radiometric JPEG encode/decode (stub — filled in by step 6, Group D of
-docs/ROADMAP.md).  Planned API (docs/IMPLEMENTATION_PLAN.md §5, decision D2 =
-single-file JPEG with an embedded APP2 segment, vendor-style):
+Radiometric JPEG encode/decode (implemented — MCP M3; D2 = single-file JPEG
+with an embedded APP2 segment, vendor-style; roadmap step 6 / Group D adds
+the gallery UI + annotations on top):
 
   encode(plane_u16, meta) -> bytes
       JPEG (via PIL) with an APP2 segment inserted right after SOI carrying a
@@ -42,10 +42,12 @@ single-file JPEG with an embedded APP2 segment, vendor-style):
   list_gallery(dir) -> metadata + thumbnail paths
   Annotation helpers (D3 basic: text / rect / arrow overlays).
 """
+import os
+
 import numpy as np
 
 import payload_meta
-from thermal import FRAME, W, H, PLANE
+from thermal import FRAME, W, H, PLANE, T4, L_env, MODELS
 
 
 def strip_headers(fr):
@@ -197,3 +199,104 @@ class FrameScanner:
                 if g is not None:
                     return idx, g
             pos = idx + 1
+
+# ---------------------------------------------------------- radiometric JPEG
+# D2 (docs/IMPLEMENTATION_PLAN.md §5): one portable file — a normal viewable
+# grayscale JPEG whose APP2 segment (inserted right after SOI, vendor NDMP
+# style) carries a JSON meta header + the raw 96x96 u16-LE gray plane.
+# Payload < 64 KB, so a single marker segment suffices.
+
+ENC_MAGIC = b'THMGRAD1'          # payload tag: ours, not the vendor NDMP's
+
+
+def _app2(payload: bytes) -> bytes:
+    """FFE2 marker + 16-bit segment length (incl. the length bytes) + payload."""
+    return b'\xff\xe2' + (len(payload) + 2).to_bytes(2, 'big') + payload
+
+
+def encode(plane_u16, meta: dict) -> bytes:
+    """Viewable grayscale JPEG of `plane_u16` + embedded APP2 (meta + plane).
+
+    `meta` is stored verbatim as JSON (calibration slope/base, eps/ta/refl,
+    palette, unit, timestamp, camera ids, annotations — the caller decides
+    the schema); the raw plane follows it so decode() is lossless.
+    """
+    import io
+    import json
+    from PIL import Image
+    plane = np.asarray(plane_u16, dtype='<u2')
+    lo, hi = int(plane.min()), int(plane.max())
+    view = ((plane.astype(float) - lo) / max(hi - lo, 1)
+            * 255).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(view).save(buf, format='JPEG', quality=92)
+    jpeg = buf.getvalue()
+    js = json.dumps(meta, sort_keys=True).encode('utf-8')
+    payload = (ENC_MAGIC + len(js).to_bytes(4, 'big') + js
+               + plane.reshape(-1).tobytes())
+    return jpeg[:2] + _app2(payload) + jpeg[2:]
+
+
+def _find_app2(blob: bytes) -> int:
+    """Offset of our APP2 payload (the magic right after marker+length), or -1."""
+    off = 0
+    while True:
+        off = blob.find(b'\xff\xe2', off)
+        if off < 0:
+            return -1
+        if blob[off + 4:off + 4 + len(ENC_MAGIC)] == ENC_MAGIC:
+            return off + 4
+        off += 2
+
+
+def decode(path: str):
+    """`(plane_u16, meta)` from a radiometric JPEG; `(None, None)` for plain
+    ones (no APP2 with our magic).  Never raises on a missing/odd segment."""
+    import json
+    with open(path, 'rb') as f:
+        blob = f.read()
+    i = _find_app2(blob)
+    if i < 0:
+        return None, None
+    m = len(ENC_MAGIC)
+    n = int.from_bytes(blob[i + m:i + m + 4], 'big')
+    js = blob[i + m + 4:i + m + 4 + n]
+    rest = blob[i + m + 4 + n:]
+    if len(rest) < PLANE:
+        return None, None
+    plane = np.frombuffer(rest[:PLANE], '<u2').reshape(H, W).copy()
+    return plane, json.loads(js.decode('utf-8'))
+
+
+def is_radiometric(path: str) -> bool:
+    """Cheap probe: our APP2 magic lives right after SOI, so a 1 KiB read is
+    enough (gallery listings stat + probe without a full decode)."""
+    with open(path, 'rb') as f:
+        head = f.read(1024)
+    return _find_app2(head) >= 0
+
+
+def T_from(plane, meta: dict):
+    """°C plane from a stored plane + meta (the calibration it was saved
+    with — re-editing is lossless in temperature terms)."""
+    slope = meta.get('slope')
+    b = meta.get('b')
+    if slope is None or b is None:
+        slope, b = MODELS.get(meta.get('calib', 'display'), MODELS['display'])
+    return T4(np.asarray(plane, dtype=float), slope, b,
+              L_env(meta.get('ta', 22.0528), meta.get('refl', 20.48),
+                    meta.get('eps', 0.91)))
+
+
+def list_gallery(dirpath: str):
+    """Gallery entries for the save dir: dicts with name/path/mtime/size/
+    radiometric, newest-first (the names carry a %Y%m%d_%H%M%S timestamp)."""
+    out = []
+    for name in sorted(os.listdir(dirpath), reverse=True):
+        if not name.lower().endswith(('.jpg', '.jpeg')):
+            continue
+        p = os.path.join(dirpath, name)
+        st = os.stat(p)
+        out.append({'name': name, 'path': p, 'mtime': st.st_mtime,
+                    'size': st.st_size, 'radiometric': is_radiometric(p)})
+    return out
