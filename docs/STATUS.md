@@ -1,6 +1,6 @@
 # thgmini — project status report
 
-**Last updated: 2026-12-29.** Living document — update whenever a milestone or
+**Last updated: 2026-12-28.** Living document — update whenever a milestone or
 roadmap step completes, starts, or changes scope (see [AGENTS.md](../AGENTS.md)).
 Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
@@ -183,7 +183,17 @@ as of 2026-12-22):
       JSON meta + raw plane), `record_start/stop` (ffmpeg pipe + pump
       thread), `list_saves`, `read_save` (re-analysis over the stored
       plane). *Done 2026-12-29 (`4a93d28`).*
-- [ ] **M4** — resources, prompts, scenes/materials, README + smoke tool.
+- [x] **M4** — resources, prompts, scenes/materials, README + smoke tool:
+      `src/scenes.py` filled in (SCENES/MATERIALS/apply/material_eps),
+      `set_annotation`/`set_material`/`apply_scene`/`list_scenes`/`list_materials`,
+      resources `thgmini://status|tools|calibration`,
+      prompts `inspect_electrical_panel`/`inspect_hvac_vent`/`moisture_scan`,
+      `tools/mcp_smoke.py` end-to-end live runbook.
+      *Done 2026-12-28 (`799c870`).*
+
+**Radiometric IO robustness fix:** `FrameScanner._find_start` now accepts
+live transfer headers `0x0280` **and** `0x0281` (the camera toggles the
+second header byte); previously `0x0280` streams timed out on connect.
 
 **Active blocker (must clear before step-1 live smoke / step 2):**
 

@@ -4,6 +4,41 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-28 (mcp M4) — polish & extras landed
+
+**Current focus:** M0–M4 complete; `main` untouched; next would be README
+section + pushing the branch (out of scope for now).
+
+**What changed (branch `docs/mcp-plan`):**
+
+- `src/scenes.py` — filled in the stub: `SCENES` (general/electrical/hvac/
+  moisture/mechanical), `MATERIALS` (skin/rubber/painted_wall/drywall/wood/
+  water/concrete/brick/glossy_metal), `apply(scene)` / `material_eps(name)`.
+- `src/session.py` — M4 extras: `set_annotation` (text label baked into saved
+  JPGs + stored in radiometric meta), `set_material` (eps from table),
+  `apply_scene` (palette/scale/enhance + eps/ta/refl), `list_scenes`,
+  `list_materials`.
+- `src/mcp_server.py` — M4 tool wrappers (set_annotation, set_material,
+  apply_scene, list_scenes, list_materials) + 3 resources
+  (`thgmini://status|tools|calibration`) + 3 prompts
+  (`inspect_electrical_panel`, `inspect_hvac_vent`, `moisture_scan`).
+- `tools/mcp_smoke.py` — new scripted end-to-end live runbook
+  (connect → scene → material → tools → alarm → snapshot → saves → read_save
+  → resources → prompt → disconnect).
+- `src/radiometric_io.py` — robustness: `FrameScanner._find_start` accepts
+  live headers `0x0280` **and** `0x0281` (camera toggles the second byte);
+  `0x0280` streams previously timed out on connect.
+
+**Gotchas:** the radiometric-IO header-byte toggle (0x80/0x81) bit live
+connect after the camera was left in a different header state; the scanner
+now accepts both.
+
+**How to verify:** `.venv/bin/python tests/test_mcp.py` (16 checks);
+full suite loop over `tests/test_*.py` (10 green); live runbook
+`.venv/bin/python tools/mcp_smoke.py` (25/25 PASS on GW192A).
+
+## 2026-12-29 (mcp M3) — capture & review landed
+
 ## 2026-12-29 (mcp M3) — capture & review landed
 
 **Current focus:** executing `docs/MCP_PLAN.md` — M0+M1+M2+M3 done;
