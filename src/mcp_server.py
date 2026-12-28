@@ -20,6 +20,7 @@ Tool groups (mirroring docs/MCP_PLAN.md):
                   list_saves, read_save
   M4  scenes    — set_material, apply_scene, annotate  (+ resources/prompts)
 """
+import json
 import os
 import sys
 
@@ -280,6 +281,88 @@ def create_server(session=None):
                     'the current tools re-evaluated over the stored plane.')
     def read_save(path: str) -> dict:
         return sess.read_save(path)
+
+    # ------------------------------------------------------------ M4 extras
+    @server.tool(description='Set (or clear with an empty string) the text '
+                    'annotation baked into saved JPGs.')
+    def set_annotation(text: str) -> dict:
+        return sess.set_annotation(text)
+
+    @server.tool(description='List built-in scene presets.')
+    def list_scenes() -> dict:
+        return sess.list_scenes()
+
+    @server.tool(description='Apply a scene preset (palette + scale mode + '
+                    'enhance + eps/ta/refl).')
+    def apply_scene(name: str) -> dict:
+        return sess.apply_scene(name)
+
+    @server.tool(description='List the emissivity material table.')
+    def list_materials() -> dict:
+        return sess.list_materials()
+
+    @server.tool(description='Set emissivity from a named material '
+                    '(skin/rubber/painted_wall/drywall/wood/water/concrete/'
+                    'brick/glossy_metal).')
+    def set_material(name: str) -> dict:
+        return sess.set_material(name)
+
+    # ------------------------------------------------- M4 resources/prompts
+    @server.resource('thgmini://status',
+                     description='Live camera/session status (JSON).')
+    def res_status() -> str:
+        return json.dumps(sess.status())
+
+    @server.resource('thgmini://tools',
+                     description='The live results table (JSON).')
+    def res_tools() -> str:
+        return json.dumps(sess.read_table())
+
+    @server.resource('thgmini://calibration',
+                     description='Radiometry + display calibration state '
+                     '(JSON).')
+    def res_calibration() -> str:
+        return json.dumps({'calib': sess.calib, 'eps': sess.eps,
+                           'ta': sess.ta, 'refl': sess.refl,
+                           'unit': sess.unit, 'palette': sess.palette,
+                           'autoscale': sess.autoscale,
+                           'lo': sess.lo, 'hi': sess.hi})
+
+    @server.prompt('inspect_electrical_panel',
+                   description='Technician runbook: scan an electrical '
+                   'panel for hot spots and alarm limits.')
+    def prompt_panel() -> str:
+        return ('Inspect an electrical panel: 1) camera_connect. '
+                '2) apply_scene("electrical"). '
+                '3) add_tool("box") over a connector block and read_table. '
+                '4) set_alarm(above_c) at the nameplate limit. '
+                '5) alarm_events until quiet. '
+                '6) snapshot + save_jpg + save_radiometric_jpg. '
+                '7) read_save the radiometric file to confirm the numbers.')
+
+    @server.prompt('inspect_hvac_vent',
+                   description='Technician runbook: HVAC vent / duct survey '
+                   'with delta readings.')
+    def prompt_hvac() -> str:
+        return ('Survey an HVAC vent: 1) camera_connect. '
+                '2) apply_scene("hvac"). '
+                '3) add_tool("spot") inside and outside the duct for the '
+                'delta; set_tool_refs to pair them. '
+                '4) read_table for the deltas. '
+                '5) snapshot + save_jpg. '
+                '6) camera_disconnect.')
+
+    @server.prompt('moisture_scan',
+                   description='Technician runbook: moisture / damp-wall '
+                   'scan with a fixed scale.')
+    def prompt_moisture() -> str:
+        return ('Scan a wall for damp: 1) camera_connect. '
+                '2) apply_scene("moisture"). '
+                '3) set_material("painted_wall"). '
+                '4) add_tool("box") on suspect patches; compare with '
+                'read_table. '
+                '5) set_annotation with the finding; save_jpg. '
+                '6) read_save the radiometric copy for the record.')
 
     return server
 

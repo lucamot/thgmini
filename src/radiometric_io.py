@@ -114,6 +114,7 @@ class FrameScanner:
     """
 
     MAGIC = b'\x02\x81'                   # 2-B UVC transfer header
+    HDRS = (b'\x02\x80', b'\x02\x81')        # live header toggles 0x80/0x81
     BLOCK = 1002                         # header + payload block size
     # raw bytes a candidate start needs before it can decode: the 96x96 u16
     # plane (PLANE B of stripped payload) needs ceil(PLANE/1000) full blocks
@@ -175,11 +176,15 @@ class FrameScanner:
             self._learn = True
         return out
 
+    def _hdr(self, buf: bytes, i: int) -> bool:
+        """A valid transfer header at offset i (0x02 0x80 or 0x02 0x81)."""
+        return buf[i:i + 2] in self.HDRS
+
     def _find_start(self, lo):
         """First validated frame start at offset >= lo.
 
-        A candidate must carry the transfer-header magic, the header grid at
-        +1002/+2004 (kills random magics in the payload/gap regions), and
+        A candidate must carry a valid transfer-header magic, the header grid
+        at +1002/+2004 (kills random magics in the payload/gap regions), and
         decode through the gray-band gate.  A mid-frame candidate sitting
         exactly on a block boundary could in principle pass all three, but
         that can only happen for the first frame after a mid-stream connect;
@@ -189,12 +194,14 @@ class FrameScanner:
         buf = self.buf
         pos = lo
         while True:
-            idx = buf.find(self.MAGIC, pos)
-            if idx < 0 or idx + self.DECODE_MIN > len(buf):
+            idx0 = buf.find(b'\x02\x80', pos)
+            idx1 = buf.find(b'\x02\x81', pos)
+            cands = [i for i in (idx0, idx1) if i >= 0]
+            if not cands or min(cands) + self.DECODE_MIN > len(buf):
                 return -1, None
-            if (buf[idx + self.BLOCK:idx + self.BLOCK + 2] == self.MAGIC
-                    and buf[idx + 2 * self.BLOCK:idx + 2 * self.BLOCK + 2]
-                    == self.MAGIC):
+            idx = min(cands)
+            if (self._hdr(buf, idx + self.BLOCK)
+                    and self._hdr(buf, idx + 2 * self.BLOCK)):
                 g = decode_frame(bytes(buf[idx:idx + FRAME]))
                 if g is not None:
                     return idx, g
@@ -214,22 +221,29 @@ def _app2(payload: bytes) -> bytes:
     return b'\xff\xe2' + (len(payload) + 2).to_bytes(2, 'big') + payload
 
 
-def encode(plane_u16, meta: dict) -> bytes:
+def encode(plane_u16, meta: dict, annotate=None) -> bytes:
     """Viewable grayscale JPEG of `plane_u16` + embedded APP2 (meta + plane).
 
     `meta` is stored verbatim as JSON (calibration slope/base, eps/ta/refl,
     palette, unit, timestamp, camera ids, annotations — the caller decides
     the schema); the raw plane follows it so decode() is lossless.
+    `annotate` is an optional baked-in text label (D.5 basic).
     """
     import io
     import json
-    from PIL import Image
+    from PIL import Image, ImageDraw
     plane = np.asarray(plane_u16, dtype='<u2')
     lo, hi = int(plane.min()), int(plane.max())
     view = ((plane.astype(float) - lo) / max(hi - lo, 1)
             * 255).astype(np.uint8)
+    img = Image.fromarray(view)
+    if annotate:
+        img = img.convert('RGB')          # L-mode can't take RGB ink
+        d = ImageDraw.Draw(img)
+        d.text((6, img.height - 18), str(annotate), fill=(255, 255, 0),
+               stroke_width=1, stroke_fill=(0, 0, 0))
     buf = io.BytesIO()
-    Image.fromarray(view).save(buf, format='JPEG', quality=92)
+    img.save(buf, format='JPEG', quality=92)
     jpeg = buf.getvalue()
     js = json.dumps(meta, sort_keys=True).encode('utf-8')
     payload = (ENC_MAGIC + len(js).to_bytes(4, 'big') + js

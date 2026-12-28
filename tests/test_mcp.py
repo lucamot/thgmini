@@ -444,6 +444,60 @@ def test_capture_and_review():
     print('ok  capture: jpg/rad save, record, gallery, read_save re-analysis')
 
 
+def test_m4_extras():
+    """M4: scenes/materials/annotation + resources + prompts."""
+    import radiometric_io
+    tmp = tempfile.mkdtemp(prefix='thgmini_m4_')
+    pp = os.path.join(tmp, 'prefs.json')
+    with open(pp, 'w') as f:
+        json.dump({'outdir': tmp}, f)
+    s = make_session(prefs_path=pp)
+    assert s.connect(wait_s=5.0)['ok']
+
+    # scenes
+    assert s.list_scenes()['scenes'] == ['electrical', 'general', 'hvac',
+                                         'mechanical', 'moisture']
+    r = s.apply_scene('electrical')
+    assert r['ok'] and s.palette == 'ironbow' and s.eps == 0.95
+    assert not s.apply_scene('nope')['ok']
+    r = s.apply_scene('mechanical')
+    assert r['ok'] and not s.autoscale and s.lo == 10.0 and s.hi == 60.0
+
+    # materials
+    assert 'skin' in s.list_materials()['materials']
+    r = s.set_material('skin')
+    assert r['ok'] and s.eps == 0.98
+    assert not s.set_material('unobtainium')['ok']
+
+    # annotation: baked + stored in the radiometric meta
+    r = s.set_annotation('hot connector L1')
+    assert r['ok'] and r['annotation'] == 'hot connector L1'
+    rad = s.save_radiometric_jpg()['path']
+    plain = s.save_jpg()['path']
+    assert os.path.exists(plain)
+    _, meta = radiometric_io.decode(rad)
+    assert meta['annotations'] == [{'kind': 'text',
+                                    'text': 'hot connector L1'}]
+    assert s.set_annotation('')['ok'] and s.annotation is None
+    s.disconnect()
+
+    # resources + prompts through the server registry
+    srv = create_server(make_session())
+    res = asyncio.run(srv.read_resource('thgmini://status'))
+    assert json.loads(res[0].content)['ok'] is True
+    res = asyncio.run(srv.read_resource('thgmini://calibration'))
+    assert 'eps' in json.loads(res[0].content)
+    names = [p.name for p in asyncio.run(srv.list_prompts())]
+    assert {'inspect_electrical_panel', 'inspect_hvac_vent',
+            'moisture_scan'} <= set(names)
+    pr = asyncio.run(srv.get_prompt('inspect_electrical_panel', {}))
+    assert 'camera_connect' in pr.messages[0].content.text
+    rnames = [r.uri for r in asyncio.run(srv.list_resources())]
+    assert {'thgmini://status', 'thgmini://tools',
+            'thgmini://calibration'} <= set(rnames)
+    print('ok  m4: scenes/materials/annotation + resources + prompts')
+
+
 if __name__ == '__main__':
     test_camera_list()
     test_connect_status_disconnect()
@@ -460,4 +514,5 @@ if __name__ == '__main__':
     test_alarms()
     test_presets()
     test_capture_and_review()
+    test_m4_extras()
     print('ALL MCP TESTS PASS')

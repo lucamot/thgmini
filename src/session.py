@@ -49,6 +49,7 @@ from PIL import Image
 from thermal import (W, H, MODELS, L_env, T4, make_lut, UNITS, fmt_t, fmt_dt)
 from measure import MeasurementManager, map_pos, unmap_pos, TOOL_COLORS, KINDS
 import devices as dev_mod
+import scenes as scenes_mod
 from radiometric_io import (encode as rad_encode, decode as rad_decode,
                             T_from as rad_T_from,
                             list_gallery as rad_list_gallery)
@@ -673,7 +674,8 @@ class Session:
     def _rec_feed(self):
         """One VIEWxVIEW rgb24 frame into the ffmpeg pipe (GUI _rec_frame
         parity).  Called once per NEW plane from _refresh while recording."""
-        if self.rec_proc is None:
+        p = self.rec_proc
+        if p is None:
             return
         img = self.render_image(overlay=False, refresh=False)
         if img is None:
@@ -681,7 +683,7 @@ class Session:
         if img.size != (VIEW, VIEW):
             img = img.resize((VIEW, VIEW))
         try:
-            self.rec_proc.stdin.write(img.tobytes())
+            p.stdin.write(img.tobytes())
             self.rec_n += 1
         except OSError:
             self.rec_proc = None
@@ -695,6 +697,10 @@ class Session:
         if bad:
             return bad
         img = self.render_image(overlay=overlay)
+        if self.annotation:
+            d = ImageDraw.Draw(img)
+            d.text((10, img.height - 26), self.annotation, fill=(255, 255, 0),
+                   font=self._font(), stroke_width=2, stroke_fill=(0, 0, 0))
         path = os.path.join(self.outdir(), f'thgmini_{self._stamp()}.jpg')
         img.save(path, quality=92)
         self._note_status(f'saved {path}')
@@ -711,10 +717,12 @@ class Session:
                 'eps': self.eps, 'ta': self.ta, 'refl': self.refl,
                 'palette': self.palette, 'unit': self.unit,
                 'ts': time.time(), 'cam': self.dev_info,
-                'annotations': []}
+                'annotations': ([{'kind': 'text', 'text': self.annotation}]
+                                if self.annotation else [])}
         path = os.path.join(self.outdir(), f'thgmini_rad_{self._stamp()}.jpg')
         with open(path, 'wb') as f:
-            f.write(rad_encode(self.last_gray, meta))
+            f.write(rad_encode(self.last_gray, meta,
+                               annotate=self.annotation))
         self._note_status(f'saved radiometric {path}')
         return {'ok': True, 'path': path, 'meta': meta}
 
@@ -788,6 +796,48 @@ class Session:
                               'value_c': round(v.t, 2) if v else None})
         return {'ok': True, 'path': p, 'radiometric': True, 'meta': meta,
                 'stats': stats, 'tools': tools}
+
+    # ------------------------------------------------------------ M4 extras
+    def set_annotation(self, text):
+        """D.5 basic: one text label, baked into saved JPGs (plain and
+        radiometric) and stored in the radiometric meta."""
+        self.annotation = (str(text).strip() or None) if text is not None \
+            else None
+        return {'ok': True, 'annotation': self.annotation}
+
+    def list_scenes(self):
+        return {'ok': True,
+                'scenes': sorted(scenes_mod.SCENES.keys())}
+
+    def list_materials(self):
+        return {'ok': True, 'materials': dict(scenes_mod.MATERIALS)}
+
+    def set_material(self, name):
+        """Emissivity from the material table (plan §F.1)."""
+        try:
+            eps = scenes_mod.material_eps(str(name))
+        except KeyError as e:
+            return {'ok': False, 'error': str(e)}
+        self.set_calibration(eps=eps)
+        return {'ok': True, 'material': name, 'eps': eps}
+
+    def apply_scene(self, name):
+        """Scene preset -> palette/scale/enhance + eps/ta/refl (plan §C.6).
+        Validation lives in set_display/set_calibration; a rejected field
+        leaves the scene partially applied, same as the GUI's Apply."""
+        try:
+            upd = scenes_mod.apply(name)
+        except KeyError as e:
+            return {'ok': False, 'error': str(e)}
+        disp = {k: upd[k] for k in ('palette', 'autoscale', 'enhance')}
+        if not upd['autoscale']:
+            disp['lo'], disp['hi'] = upd['lo'], upd['hi']
+        r = self.set_display(**disp)
+        r2 = self.set_calibration(eps=upd['eps'], ta=upd['ta'],
+                                  refl=upd['refl'])
+        if not (r['ok'] and r2['ok']):
+            return {'ok': False, 'error': r.get('error') or r2.get('error')}
+        return {'ok': True, 'scene': name, 'applied': upd}
 
     # ------------------------------------------------------------ M1: radiometry
     def set_calibration(self, eps=None, ta=None, refl=None):
