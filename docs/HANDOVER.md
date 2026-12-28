@@ -4,6 +4,22 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-28 (branch tidy) — mcp-plan merged into dev
+
+**Current focus:** housekeeping — nothing in flight.
+
+**What changed:**
+
+- `docs/mcp-plan` (M0–M4, 11 commits) merged into `dev` (fast-forward, no
+  conflicts); `dev` now carries the full MCP subsystem.
+- Temporary branches removed locally: `docs/mcp-plan`, `docs/feature-planning`
+  (both fully merged). Remote `feat/*` cleanup was pushed manually by Luca.
+- Both suites green on dev: `tests/test_offline.py` + `tests/test_mcp.py`.
+
+**Gotchas:** `git fetch/push` from the agent shell fails on the gh credential
+helper ("could not read Password … No such device or address") — pushes were
+done manually. Expect to push/hand-push from a normal terminal.
+
 ## 2026-12-28 (mcp M4) — polish & extras landed
 
 **Current focus:** M0–M4 complete; `main` untouched; next would be README
