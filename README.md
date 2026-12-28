@@ -7,11 +7,10 @@ model, the vendor palette and the plug-in race needed on macOS.
 
 ![thgmini live UI while streaming](assets/ui_live.png)
 
-*The app while streaming from a connected camera: raw radiometric plane
-rendered with the vendor palette, OSD readouts and crosshair spot markers,
-status LED and capture controls.  The streaming area is shown as-is; the
-device-serial and save-path lines are blurred in this screenshot for
-privacy.*
+*The rehauls UI with a synthetic radiometric frame: modern-light
+Adwaita-style theme — slim header bar (status LED, alarm banner, connect /
+stop), a canvas-centric stage with the results table and legend, and a
+tabbed inspector (Image / Radiometry / Tools / Alarms / Capture).*
 
 ![vendor palette](assets/palette_thg.png)
 
@@ -39,7 +38,10 @@ legend bar (cold indigo → violet → red → orange → yellow → white-hot).
   rendered frames to ffmpeg — needs `ffmpeg` on PATH; clip lands in
   `~/Downloads`).
 * Shows the **connected camera's identity** (model profile, VID:PID, serial)
-  in the Camera panel.
+  in the header / status line.
+* **Modern-light UI** (Adwaita-style): slim header bar, canvas-centric stage
+  and a tabbed inspector.  Uses `ttkthemes` (arc theme) when installed and
+  falls back to `clam` otherwise — no hard dependency.
 
 ## Supported cameras
 
@@ -56,6 +58,7 @@ with the GW192A layout and flagged "layout guessed" in the UI.
 ```
 python3 -m venv .venv && .venv/bin/pip install numpy pillow pyusb
 # optional, only for video recording: ffmpeg on PATH (brew install ffmpeg / apt install ffmpeg)
+# optional, only for the modern theme: pip install ttkthemes (falls back to clam)
 # libusb from the system package (macOS: brew install libusb;
 # Linux: apt install libusb-1.0-0)
 # Linux only: grant access to the camera (then replug it):

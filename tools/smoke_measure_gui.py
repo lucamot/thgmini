@@ -254,7 +254,7 @@ def main():
     pump(cold)
     assert sp.alarm.alarm_active
     assert 'alarm_below' in app.table.item(str(sp.id), 'tags')
-    assert app.alarm_lbl.cget('fg') == appmod.ALARM_BELOW
+    assert str(app.alarm_lbl.cget('foreground')) == appmod.ALARM_BELOW
     pump(hot)
     assert not sp.alarm.alarm_active
 

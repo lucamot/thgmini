@@ -46,6 +46,8 @@ from radiometric_io import (strip_headers, plane_of, decode_frame,
 # loop drives its recovery ladder instead of dying on the first hiccup.
 from stream_watchdog import (StreamWatchdog, SOFT_RESTART, FULL_RESTART,
                              GIVE_UP, HEALTHY)
+# modern-light theme layer (UI rehaul): ttk styling tokens + apply(root)
+from theme import apply as apply_theme, BG, CARD, HEADER
 
 UP = 5                 # preview upscale
 VIEW = W * UP          # 480
@@ -491,9 +493,16 @@ class App:
         self._alarm_gen = 0               # bumped when the tool set is replaced
         self._banner_txt = None           # last alarm banner text (change-guard)
 
-        # ---- controls (left), grouped
-        ctl = ttk.Frame(root, padding=8)
-        ctl.grid(row=0, column=0, sticky='ns')
+        # ---- theme (modern light; ttkthemes when installed)
+        self.theme = apply_theme(root)
+
+        # ---- header bar: status cluster left, actions right
+        header = ttk.Frame(root, style='Header.TFrame', padding=(10, 6))
+        header.grid(row=0, column=0, columnspan=3, sticky='ew')
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
+        hl = ttk.Frame(header)
+        hl.pack(side='left')
         self.calib = tk.StringVar(value='display')
         self.pal = tk.StringVar(value='thg')
         self.inv = tk.BooleanVar(value=False)     # invert palette (C.1)
@@ -532,34 +541,44 @@ class App:
         except (OSError, tk.TclError):
             pass    # icon is optional; the app runs without it
 
-        # -- camera + status indicator
-        cam = ttk.LabelFrame(ctl, text='Camera', padding=6)
-        cam.pack(fill='x')
-        srow = ttk.Frame(cam)
-        srow.pack(anchor='w')
-        self.led = tk.Canvas(srow, width=18, height=18, highlightthickness=0)
-        self.led.pack(side='left')
+        # -- camera status cluster (header bar, left)
+        self.led = tk.Canvas(hl, width=18, height=18, highlightthickness=0,
+                             bg=HEADER)
+        self.led.pack(side='left', pady=2)
         self.led.create_oval(3, 3, 15, 15, fill='#808080', outline='',
                              tags='dot')
-        self.status = tk.Label(srow, text='not connected', width=26,
-                               anchor='w', justify='left')
-        self.status.pack(side='left', padx=(6, 0))
-        self.fps_lbl = tk.Label(cam, text='', anchor='w')
-        self.fps_lbl.pack(anchor='w')
-        self.dev_lbl = tk.Label(cam, text='', anchor='w', justify='left',
-                                wraplength=230, fg='#555555')
-        self.dev_lbl.pack(anchor='w')
-        self.alarm_lbl = tk.Label(cam, text='', anchor='w', justify='left',
-                                  wraplength=230)
+        self.status = ttk.Label(hl, text='not connected',
+                                style='Header.TLabel')
+        self.status.pack(side='left', padx=(10, 0))
+        self.fps_lbl = ttk.Label(hl, text='', style='HeaderMuted.TLabel')
+        self.fps_lbl.pack(side='left', padx=(10, 0))
+        self.dev_lbl = ttk.Label(hl, text='', style='HeaderMuted.TLabel',
+                                 justify='left', wraplength=380)
+        self.dev_lbl.pack(side='left', padx=(10, 0))
+        self.header_right = ttk.Frame(header)
+        self.header_right.pack(side='right')
+        self.alarm_lbl = ttk.Label(header, text='', style='Header.TLabel',
+                                   justify='left')
         # packed on demand by _update_alarm_banner when an alarm trips (B.3)
-        self.connect_btn = ttk.Button(cam, text='Connect camera',
+        self.connect_btn = ttk.Button(self.header_right, text='Connect camera',
                                       command=self.connect)
-        self.connect_btn.pack(fill='x', pady=(6, 0))
-        self.stop_btn = ttk.Button(cam, text='Stop live',
+        self.connect_btn.pack(side='left')
+        self.stop_btn = ttk.Button(self.header_right, text='Stop live',
                                    command=self.stop_live)
 
-        # -- image (collapsible)
-        ibody, _ = self._section(ctl, 'Image', collapsed=True)
+        # ---- inspector (right): tabbed panel, one tab per control group
+        self.nb = ttk.Notebook(root)
+        self.nb.grid(row=1, column=1, sticky='ns', padx=(10, 8), pady=8)
+        tabs = {}
+        for key, title in (('image', 'Image'), ('rad', 'Radiometry'),
+                           ('tools', 'Tools'), ('alarms', 'Alarms'),
+                           ('capture', 'Capture')):
+            f = ttk.Frame(self.nb, padding=10)
+            self.nb.add(f, text=title)
+            tabs[key] = f
+
+        # -- Image tab
+        ibody = tabs['image']
         ttk.Label(ibody, text='Palette').pack(anchor='w')
         ttk.Combobox(ibody, textvariable=self.pal, values=('thg', 'ironbow', 'rainbow',
                       'grayscale', 'white_hot', 'black_hot', 'arctic'),
@@ -586,8 +605,8 @@ class App:
         ttk.Checkbutton(ibody, text='Legend bar', variable=self.show_legend,
                         command=self._layout).pack(anchor='w')
 
-        # -- radiometry (collapsible)
-        rbody, _ = self._section(ctl, 'Radiometry', collapsed=True)
+        # -- Radiometry tab
+        rbody = tabs['rad']
         ttk.Label(rbody, text='Calibration').pack(anchor='w')
         ttk.Combobox(rbody, textvariable=self.calib,
                      values=('display', 'record'), state='readonly',
@@ -595,8 +614,9 @@ class App:
         ttk.Label(rbody, text='Emissivity').pack(anchor='w', pady=(4, 0))
         ttk.Scale(rbody, from_=0.01, to=1.0, variable=self.eps,
                   orient='horizontal', length=190).pack(anchor='w')
-        self.eps_lbl = tk.Label(rbody, text='', width=6, anchor='w')
-        self.eps_lbl.pack(anchor='w')
+        self.eps_lbl = ttk.Label(rbody, text='', anchor='w',
+                                 style='Muted.TLabel')
+        self.eps_lbl.pack(anchor='w', pady=(2, 0))
         ttk.Label(rbody, text='Ambient °C').pack(anchor='w', pady=(4, 0))
         ttk.Spinbox(rbody, from_=-20, to=60, increment=0.1,
                     textvariable=self.ta, width=8).pack(anchor='w')
@@ -610,15 +630,14 @@ class App:
         ttk.Spinbox(rbody, from_=-50, to=200, increment=1, textvariable=self.hi,
                     width=8).pack(anchor='w')
 
-        # -- measurement tools (open by default; A.1–A.7)
-        self._tools_section(ctl)
+        # -- measurement tools tab (A.1–A.7)
+        self._tools_section(tabs['tools'])
 
-        # -- alarms (open by default; B.1–B.3)
-        self._alarms_section(ctl)
+        # -- alarms tab (B.1–B.3)
+        self._alarms_section(tabs['alarms'])
 
-        # -- capture
-        cap = ttk.LabelFrame(ctl, text='Capture', padding=6)
-        cap.pack(fill='x', pady=(8, 0))
+        # -- Capture tab
+        cap = tabs['capture']
         ttk.Label(cap, text='Save files to').pack(anchor='w')
         row = ttk.Frame(cap)
         row.pack(fill='x', pady=(2, 4))
@@ -631,13 +650,18 @@ class App:
         self.rec_btn = ttk.Button(cap, text='Record video (MP4)',
                                   command=self.toggle_rec, state='disabled')
         self.rec_btn.pack(fill='x', pady=(4, 0))
-        self.rec_lbl = tk.Label(cap, text='', anchor='w', justify='left',
-                                wraplength=230, fg='#666666')
+        self.rec_lbl = ttk.Label(cap, text='', anchor='w', justify='left',
+                                 wraplength=260, style='Muted.TLabel')
         self.rec_lbl.pack(fill='x', pady=(2, 0))
 
-        # ---- preview (center)
-        self.canvas = tk.Canvas(root, width=VIEW, height=VIEW, highlightthickness=0)
-        self.canvas.grid(row=0, column=1, padx=4, pady=4)
+        # ---- stage (centre): preview canvas + legend, results table below
+        stage = ttk.Frame(root)
+        stage.grid(row=1, column=0, sticky='nsew', padx=(10, 0), pady=8)
+        viewer = ttk.Frame(stage)
+        viewer.pack(anchor='nw')
+        self.canvas = tk.Canvas(viewer, width=VIEW, height=VIEW,
+                                highlightthickness=0, bg=CARD)
+        self.canvas.pack(side='left')
         self.canvas.bind('<Button-1>', self.click)
         self.canvas.bind('<B1-Motion>', self._motion)
         self.canvas.bind('<ButtonRelease-1>', self._release)
@@ -646,8 +670,8 @@ class App:
         self.photo = None
 
         # ---- results table (A.5): one row per tool, values refreshed per frame
-        tf = ttk.Frame(root)
-        tf.grid(row=1, column=1, sticky='ew', padx=4, pady=(0, 4))
+        tf = ttk.Frame(stage)
+        tf.pack(fill='x', pady=(8, 0))
         self.table = ttk.Treeview(tf, columns=('kind', 'value', 'alarm'),
                                   height=4, selectmode='browse')
         self.table.heading('#0', text='Tool')
@@ -662,9 +686,11 @@ class App:
         # alarm row tags (B.3): red = above limit, blue = below limit
         self.table.tag_configure('alarm_above', foreground=ALARM_ABOVE)
         self.table.tag_configure('alarm_below', foreground=ALARM_BELOW)
+        self.table.pack(fill='x')
 
-        # ---- legend (right)
-        self.legend = tk.Canvas(root, width=84, height=VIEW, highlightthickness=0)
+        # ---- legend (right of the preview; toggled by _layout)
+        self.legend = tk.Canvas(viewer, width=84, height=VIEW,
+                                highlightthickness=0, bg=BG)
         self._layout()
         self.font = self._load_font(15)
         root.after(800, self._log_geom)
@@ -683,33 +709,11 @@ class App:
         except Exception:
             return ImageFont.load_default()
 
-    def _section(self, parent, title, collapsed=True):
-        """collapsible settings section: header button + body frame"""
-        lf = ttk.LabelFrame(parent, padding=4)
-        lf.pack(fill='x', pady=(8, 0))
-        btn = ttk.Button(lf, text=f'{"▸" if collapsed else "▾"} {title}',
-                         width=16)
-        btn.pack(anchor='w')
-        body = ttk.Frame(lf, padding=(4, 4, 4, 2))
-        if not collapsed:
-            body.pack(fill='x')
-        btn.config(command=lambda t=title, b=btn, d=body:
-                   self._toggle_section(b, d, t))
-        return body, btn
-
-    def _toggle_section(self, btn, body, title):
-        if body.winfo_ismapped():
-            body.pack_forget()
-            btn.config(text=f'▸ {title}')
-        else:
-            body.pack(fill='x')
-            btn.config(text=f'▾ {title}')
-
     def _layout(self):
         if self.show_legend.get():
-            self.legend.grid(row=0, column=2, padx=(0, 6), pady=4)
+            self.legend.pack(side='left', padx=(4, 0))
         else:
-            self.legend.grid_forget()
+            self.legend.pack_forget()
 
     def _log_geom(self):
         # window rectangle on screen — local diagnostic aid only
@@ -825,7 +829,7 @@ class App:
         self.led.itemconfig('dot', fill=col)
         if self.state == 'live':
             self.connect_btn.config(state='disabled', text='Connected')
-            self.stop_btn.pack(fill='x', pady=(4, 0))
+            self.stop_btn.pack(side='left', padx=(4, 0))
         elif self.state == 'armed':
             self.connect_btn.config(state='disabled',
                                     text='Racing — replug now' if IS_MAC
@@ -1122,9 +1126,8 @@ class App:
                stroke_width=2, stroke_fill=(0, 0, 0))
 
     # -- measurement tools (A.1–A.7): UI over the pure measure.py model
-    def _tools_section(self, ctl):
-        """Left-panel Tools section: mode buttons + preset save/apply/delete."""
-        body, _ = self._section(ctl, 'Tools', collapsed=False)
+    def _tools_section(self, body):
+        """Tools tab: mode buttons + preset save/apply/delete."""
         row = ttk.Frame(body)
         row.pack(fill='x', pady=(0, 2))
         for key, text in (('select', 'Select'), ('spot', 'Spot'),
@@ -1154,12 +1157,13 @@ class App:
                    command=self._delete_preset).pack(side='left', padx=(2, 0))
         ttk.Button(body, text='Clear all tools',
                    command=self._clear_tools).pack(anchor='w', pady=(4, 0))
+        # sync the armed-mode accent on the current tool mode
+        self._set_tool_mode(self.tool_mode)
 
     # -- alarms (step 3, group B): per-tool rows + global beep/re-buzz -------
-    def _alarms_section(self, ctl):
-        """Left-panel Alarms section (B.1/B.3): global beep toggle + re-buzz
-        gap, then one compact row per tool (enable, >= / <= limits in °C)."""
-        body, _ = self._section(ctl, 'Alarms', collapsed=False)
+    def _alarms_section(self, body):
+        """Alarms tab (B.1/B.3): global beep toggle + re-buzz gap, then one
+        compact row per tool (enable, >= / <= limits in °C)."""
         row = ttk.Frame(body)
         row.pack(fill='x', pady=(0, 2))
         ttk.Checkbutton(row, text='Beep on alarm',
@@ -1174,8 +1178,8 @@ class App:
         sp.bind('<FocusOut>', lambda e: self._alarm_gap_changed())
         self.alarm_rows_body = ttk.Frame(body)
         self.alarm_rows_body.pack(fill='x', pady=(2, 0))
-        tk.Label(body, text='per tool: enable + limits in °C (blank = off)',
-                 fg='#777777').pack(anchor='w')
+        ttk.Label(body, text='per tool: enable + limits in °C (blank = off)',
+                  style='Muted.TLabel').pack(anchor='w')
 
     def _alarm_gap(self):
         """Global re-buzz gap in seconds; 0.0 = beep once per trip (edge)."""
@@ -1321,25 +1325,29 @@ class App:
             if txt != self._banner_txt:
                 self._banner_txt = txt
                 self.alarm_lbl.config(
-                    text=txt, fg=ALARM_ABOVE if any_above else ALARM_BELOW)
+                    text=txt,
+                    foreground=ALARM_ABOVE if any_above else ALARM_BELOW)
             if not self.alarm_lbl.winfo_ismapped():
-                self.alarm_lbl.pack(anchor='w', after=self.dev_lbl)
+                self.alarm_lbl.pack(side='left', padx=(12, 0),
+                                    before=self.header_right)
         elif self._banner_txt is not None or self.alarm_lbl.winfo_ismapped():
             self._banner_txt = None
             self.alarm_lbl.pack_forget()
 
     def _tool_btn(self, row, key, text):
-        """Mode button; relief shows the armed mode (A.3)."""
-        b = tk.Button(row, text=text, width=6, relief=tk.RAISED, bd=1,
-                      command=lambda k=key: self._set_tool_mode(k))
-        b.pack(side='left', padx=(0, 2))
+        """Mode button; accent-filled style shows the armed mode (A.3)."""
+        b = ttk.Button(row, text=text, width=6, style='Tool.TButton',
+                       command=lambda k=key: self._set_tool_mode(k))
+        b.pack(side='left', padx=(0, 3))
         self.tool_btns[key] = b
 
     def _set_tool_mode(self, mode):
         self.tool_mode = mode
         self.delta_pick = None
         for key, b in self.tool_btns.items():
-            b.config(relief=tk.SUNKEN if key == mode else tk.RAISED)
+            b.config(style='ToolOn.TButton' if key == mode else 'Tool.TButton')
+            # 'selected' drives the arc image fill; harmless on clam
+            b.state(('selected',) if key == mode else ('!selected',))
 
     def _disp(self, r, c):
         """Sensor (row, col) -> canvas pixel centre (x, y)."""
