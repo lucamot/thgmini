@@ -4,6 +4,72 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-28 (stream port) — camera-streaming advancements ported from thgmini_ios
+
+**Current focus:** porting the streaming-handling advances from the Swift iOS
+app (`~/tmp/thgmini_ios`) into this project, on branch **`feat/stream-port`**
+(cut from `dev` @ `bd15bed`).
+
+**What changed:** four commits on `feat/stream-port`:
+
+- `b3c85d1` **`src/stream_watchdog.py`** + `tests/test_stream_watchdog.py` —
+  pure port of the iOS `StreamWatchdog`: phases healthy/recovering/failed,
+  actions none/softRestart/fullRestart/giveUp; hint timeout (2.5 s), stall
+  timeout (6 s), recovery grace (8 s), full-restart cap (3); valid-frame
+  resets, read-failure ladder, session-start reset/keep semantics.  The 12
+  offline tests mirror `tools/stream_watchdog_tests.swift` one-for-one.
+- `6fc2210` **`src/payload_meta.py`** + `tests/test_payload_meta.py` — port of
+  the iOS `PayloadMeta` + `EAManager.handleFrame` validity gate: the verified
+  33,792-B `dataType=1` container layout (plane / metadata / luma / chroma /
+  trailer), frame counter, trailer plane min/max, metadata stamps, and
+  `looks_initialised` (stamp1 == 60000).  `is_usable()` implements the zero-
+  fraction (≤2 %) + range + trailer cross-check (±64) gate.
+- `8a38863` **`src/radiometric_io.py`** — `FrameScanner.last_meta`: when a
+  frame's stride ≥ 33,792 B (rich/committed stream), the stripped payload is
+  parsed into `PayloadMeta` and exposed for diagnostics; compact 19,242-B
+  live frames leave it `None`.  New test covers both paths.
+- `635e4ea` **`src/thgmini.py`** — the `Live` read loop now runs the
+  watchdog: ~1 Hz tick drives the "camera busy" hint, soft restart (re-check
+  radiometric mode via `_set_mode`), full restart (`_full_restart()` —
+  release/re-claim interface 1, bounded 10 s) and give-up prompt; read
+  errors climb the same ladder instead of killing the stream.  Recovered
+  streams log "stream recovered"; periodic logs show the container frame
+  counter when present.  `_status` routes the new messages.
+
+**State of the tree:** branch `feat/stream-port`, all changes committed;
+working tree clean.  Not merged into `dev` yet.
+
+**Gotchas learned:**
+
+- The live GW192A stream *does* carry the full 33,792-B container in the rich
+  state (smoke test: live stride ≥ 33,792 B, container frame counter ticking
+  5351→5355 over 14 s) — so `last_meta` works on live streaming, not just
+  capture files.  (The GUI app may be holding interface 1 — a second claimer
+  gets EBUSY until it exits.)
+- `payload_meta.parse` tolerates short/None payloads (returns `None`) — the
+  compact live frames must not raise.
+- `dev_find(usb)` expects the **usb package**, not `usb.core` (smoke scripts
+  must `import usb` and pass that).
+- The watchdog's soft restart doubles as the video-mode self-heal: it re-runs
+  `_set_mode`, which flips a stuck 8-bit-video camera back to radiometric.
+
+**How to verify:**
+
+```
+.venv/bin/python tests/test_stream_watchdog.py   # 12 cases, iOS-mirrored
+.venv/bin/python tests/test_payload_meta.py      # 7 cases
+.venv/bin/python tests/test_radiometric_io.py    # + last_meta case
+.venv/bin/python tests/test_offline.py           # regression
+```
+
+plus the live smoke (camera attached, 37b4:0102): a headless `Live` run
+streamed ~12.5 fps for 14 s with container counters visible and no watchdog
+action (healthy link).
+
+**Next steps:** review/merge `feat/stream-port` into `dev`; then resume the
+roadmap (display toolset, step 4) unless the watchdog proves its worth in the
+field first (e.g. NUC-stall recovery on a real calibration event).
+
 ## 2026-12-23 (branch tidy) — feature stack merged into dev; temp branches removed
 
 - Fast-forwarded **`dev`** to the full feature stack — history is fully linear
