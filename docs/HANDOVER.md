@@ -4,6 +4,49 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-29 (mcp plan) — MCP server plan written
+
+**Current focus:** planning an MCP server that lets an agent drive the
+camera like a technician. Planning only — no code yet.
+
+**What changed:**
+
+- Added `docs/MCP_PLAN.md` — full plan: locked decisions (standalone
+  headless server, stdio transport, official `mcp` SDK as an optional
+  extra), tool/resource inventory in 7 technician groups, milestones
+  M0–M4, tests/guardrails/out-of-scope.
+- `docs/STATUS.md` — new Done entry + last-updated bump.
+
+**State of the tree:** branch `docs/mcp-plan` cut from `dev`
+(`1540198`); one docs commit. `main` untouched.
+
+**Next steps (in order):**
+
+1. **M0:** extract the claim/race helper from `Live._race`/`_connect_direct`
+   into a reusable headless connect path; boot `src/mcp_server.py` with
+   `camera_list/connect/status/disconnect`; `tests/test_mcp.py` with a mock
+   device; add the `mcp` optional extra (requirements).
+2. **M1:** headless Session read loop + `snapshot`/`frame_stats`/
+   `sample_point`/`set_calibration`/`set_display`.
+3. Then M2 (tools/alarms) → M3 (capture/review) → M4 (resources/prompts),
+   per `docs/MCP_PLAN.md`.
+
+**Gotchas:**
+
+- One pyusb claim per session: the MCP server and the GUI are mutually
+  exclusive while the camera is connected (decided 2026-12-29).
+- `mcp` must stay optional — GUI + all test suites must run without it
+  (AGENTS.md no-heavy-deps rule).
+- The macOS plug-in race lives inside `Live._race`; M0's extraction is the
+  only planned change to existing code — keep it behavior-preserving and
+  re-run the live GUI smoke after.
+
+**How to verify:**
+
+```
+.venv/bin/python tests/test_offline.py    # expect: ALL OFFLINE TESTS PASS
+```
+
 ## 2026-12-28 (stream port) — camera-streaming advancements ported from thgmini_ios
 
 **Current focus:** porting the streaming-handling advances from the Swift iOS

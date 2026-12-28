@@ -1,6 +1,6 @@
 # thgmini — project status report
 
-**Last updated: 2026-12-28.** Living document — update whenever a milestone or
+**Last updated: 2026-12-29.** Living document — update whenever a milestone or
 roadmap step completes, starts, or changes scope (see [AGENTS.md](../AGENTS.md)).
 Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
@@ -52,6 +52,12 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   streams), and `Live` read-loop integration (watchdog-driven recovery
   instead of dying on the first stall/read error; live-verified: 14 s smoke,
   ~12.5 fps, container counters visible).  See HANDOVER 2026-12-28.
+- **MCP server plan (2026-12-29, branch `docs/mcp-plan`):**
+  [docs/MCP_PLAN.md](MCP_PLAN.md) — standalone headless MCP server (stdio,
+  official `mcp` SDK as an optional extra) exposing the full technician
+  surface (connect/identify, calibrate/anchor, snapshot/stats/sampling,
+  measurement tools, alarms, capture/review) over the already-refactored
+  modules. Milestones M0–M4 with exits, tests and guardrails. Not started.
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
