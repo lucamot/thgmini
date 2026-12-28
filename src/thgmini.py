@@ -41,6 +41,11 @@ from measure import MeasurementManager, map_pos, unmap_pos, TOOL_COLORS
 # are re-exported here so the read loop and tests/test_offline.py keep working
 from radiometric_io import (strip_headers, plane_of, decode_frame,
                             FrameScanner)
+# stream-health watchdog (ported from the iOS app, 2026-12-28): the GW192A
+# can stop emitting valid frames after a self-recalibration (NUC); the read
+# loop drives its recovery ladder instead of dying on the first hiccup.
+from stream_watchdog import (StreamWatchdog, SOFT_RESTART, FULL_RESTART,
+                             GIVE_UP, HEALTHY)
 
 UP = 5                 # preview upscale
 VIEW = W * UP          # 480
@@ -79,7 +84,14 @@ def open_recorder(path, fps=25, size=VIEW):
 
 # ---------------------------------------------------------------- live capture
 class Live:
-    """Plug-in race + VS commit + bulk read loop; pushes gray planes to deque."""
+    """Plug-in race + VS commit + bulk read loop; pushes gray planes to deque.
+
+    Since 2026-12-28 (iOS port) the read loop also runs the pure
+    ``stream_watchdog`` state machine: a stall (no valid frame for ~6 s,
+    e.g. during/after the camera's NUC self-recalibration) triggers a
+    recovery ladder — soft restart (re-check the radiometric mode), then a
+    full interface re-claim, then a manual-reconnect prompt.
+    """
     def __init__(self, out, status, on_done=None):
         self.out = out            # deque(maxlen=4) of 96x96 u16
         self.on_done = on_done    # called when the live thread finishes
@@ -303,24 +315,74 @@ class Live:
         # live frame stride (19242 B) differs from FRAME (the 67724-B
         # capture-file layout constant), so a fixed window drifted and spun.
         scanner = FrameScanner()
+        # Stream watchdog (iOS port): stall detection + recovery ladder.
+        watchdog = StreamWatchdog()
+        watchdog.note_session_start(time.time(), reset_ladder=True)
         n = 0
         total = 0
         t0 = time.time()
         warned = False
+        last_tick = time.time()
+        hint_shown = False
+
+        def recover_full():
+            """Climb one ladder rung: re-claim interface 1 from scratch
+            (mirrors the iOS executor — note_read_failure counts the
+            attempt).  Returns True when the session is back up."""
+            nonlocal dev
+            if not watchdog.note_read_failure(time.time()):
+                self._log('watchdog: recovery exhausted — '
+                          'click Connect camera to retry')
+                return False
+            self._log('watchdog: full restart — re-claiming interface 1')
+            d = self._full_restart(usb, dev)
+            if d is None:
+                self._log('watchdog: reconnect failed — '
+                          'click Connect camera to retry')
+                return False
+            dev = d
+            scanner.reset()
+            self._set_mode(dev)
+            watchdog.note_session_start(time.time(), reset_ladder=False)
+            return True
+
         while not self.stop.is_set():
             try:
                 chunk = dev.read(0x81, 32768, timeout=500)
             except usb.core.USBTimeoutError:
-                continue
+                chunk = b''
             except Exception as e:
-                self._log(f'read error {e!r} — stream died (UVCAssistant '
-                          f'reclaim?); click Connect to retry')
-                return
-            planes = scanner.feed(chunk)
+                # Read errors climb the same ladder as stalls (iOS
+                # noteReadFailure): reconnect while the ladder allows it.
+                self._log(f'read error {e!r}')
+                if not recover_full():
+                    return
+                continue
+            planes = scanner.feed(chunk) if chunk else []
             total += len(chunk)
+            if planes:
+                was_recovering = watchdog.phase != HEALTHY
+                for g in planes:
+                    watchdog.note_valid_frame(time.time())
+                    self.out.append(g)
+                    n += 1
+                if was_recovering:
+                    self._log('watchdog: stream recovered — '
+                              'valid frames resumed')
+                hint_shown = False
+                if n % 25 == 0:
+                    # Container metadata (rich streams only) carries a
+                    # running frame counter — nice diagnostic when present.
+                    meta = scanner.last_meta
+                    ctr = (f' (counter={meta.counter})'
+                           if meta is not None and meta.looks_initialised
+                           else '')
+                    self._log(f'streaming: {n} frames{ctr}')
             # Data is flowing but nothing decodes: the camera is stuck in its
             # 8-bit UVC video mode instead of the radiometric one.  A fresh
             # plug-in always comes up radiometric, so tell the user to replug.
+            # (The watchdog soft restart re-checks the mode too, so this is
+            # now often self-healing.)
             if (not warned and n == 0 and total > 300_000
                     and time.time() - t0 > 2.0):
                 warned = True
@@ -328,11 +390,57 @@ class Live:
                           'the camera looks stuck in 8-bit video mode; '
                           'unplug it, wait a few seconds, and replug to get '
                           'radiometric streaming back')
-            for g in planes:
-                self.out.append(g)
-                n += 1
-                if n % 25 == 0:
-                    self._log(f'streaming: {n} frames')
+
+            # ~1 Hz watchdog tick: UI hint first, then the recovery ladder.
+            t = time.time()
+            if t - last_tick >= 1.0:
+                last_tick = t
+                if not hint_shown and watchdog.is_past_hint(t):
+                    hint_shown = True
+                    self._log('camera busy — no frames for a while (warm-up '
+                              'or self-recalibration?) — watching…')
+                action = watchdog.evaluate(now=t)
+                if action == SOFT_RESTART:
+                    self._log('watchdog: soft restart — re-checking '
+                              'radiometric mode')
+                    self._set_mode(dev)
+                    scanner.reset()
+                    watchdog.note_session_start(t, reset_ladder=False)
+                elif action == FULL_RESTART:
+                    if not recover_full():
+                        return
+                elif action == GIVE_UP:
+                    self._log('watchdog: recovery exhausted — '
+                              'click Connect camera to retry')
+                    return
+        watchdog.reset()
+
+    def _full_restart(self, usb, dev):
+        """Re-claim interface 1 from scratch (watchdog FULL_RESTART /
+        read-error executor): release the claim, wait for the device (it
+        may re-enumerate), claim again.  Bounded (10 s) — never blocks the
+        read loop for long.  Returns the new device handle, or None."""
+        try:
+            usb.util.release_interface(dev, 1)
+            usb.util.dispose_resources(dev)
+        except Exception:
+            pass
+        t_end = time.time() + 10.0
+        while time.time() < t_end and not self.stop.is_set():
+            d, prof, exact = dev_find(usb)
+            if d is not None:
+                try:
+                    try:
+                        d.detach_kernel_driver(1)
+                    except Exception:
+                        pass   # not kernel-bound — claim proceeds normally
+                    usb.util.claim_interface(d, 1)
+                    self.profile, self.exact = prof, exact
+                    return d
+                except Exception:
+                    pass
+            time.sleep(0.2)
+        return None
 
 
 # ---------------------------------------------------------------- GUI
@@ -603,14 +711,16 @@ class App:
     def _status(self, m):
         self.msg_q.append(m)
         self.logf.write(f'[{time.strftime("%H:%M:%S")}] {m}\n')
-        if m.startswith(('stream committed', 'race WON', 'iface 1 claimed')):
+        if m.startswith(('stream committed', 'race WON', 'iface 1 claimed',
+                         'watchdog: stream recovered')):
             self.state = 'live'
         elif m.startswith(('armed', 'waiting for unplug', 'racing:',
                            'device seen', 'device gone', 'connecting')):
             self.state = 'armed'
         elif any(k in m for k in ('aborted', 'not connected', 'stream died',
                                   'read error', 'racer crashed',
-                                  'permission denied')):
+                                  'permission denied',
+                                  'recovery exhausted', 'reconnect failed')):
             self.state = 'err'
         elif m.startswith(('live stopped', 'live disconnected')):
             self.state = 'off'
