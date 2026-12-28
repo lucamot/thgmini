@@ -171,8 +171,13 @@ as of 2026-12-22):
       GW192A smoke. *Done 2026-12-29 (`73544c7`).*
 - [x] **M1** — radiometry & imaging tools (calibration, anchor, units,
       display, snapshot, frame stats, point/region sampling).
-      *Done 2026-12-29.*
-- [ ] **M2** — measurement tools, presets, alarms, alarm events.
+      *Done 2026-12-29 (`b3e763e`).*
+- [x] **M2** — measurement tools, presets, alarms, alarm events
+      (add/move/shape/delta-ref tools, read_table, per-tool + global alarms,
+      alarm_events drain, tool presets in `~/.thgmini.json`) + libusb
+      shutdown hardening (atexit disconnect, backend keepalive, read-loop
+      stop guards, disconnect-before-finalisation in `mcp_server.main`).
+      *Done 2026-12-29 (`2c43ce9`).*
 - [ ] **M3** — capture & review (JPG / radiometric JPG / MP4 / gallery).
 - [ ] **M4** — resources, prompts, scenes/materials, README + smoke tool.
 

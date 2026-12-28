@@ -4,6 +4,64 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-29 (mcp M2) — measurement tools, alarms, presets landed
+
+**Current focus:** executing `docs/MCP_PLAN.md` — M0+M1+M2 done; **M3
+(capture & review) next**: `save_jpg`, `save_radiometric_jpg`,
+`record_start/stop` (via `open_recorder`), `list_saves`, `read_save`.
+
+**What changed (branch `docs/mcp-plan`, commit `2c43ce9`):**
+
+- `src/session.py` — M2 surface: `_add_tool`/`add_tool` (display coords →
+  sensor via `_unrot_pos`; `None,None` = frame-centre auto-place),
+  `select_tool`, `_disp_delta`, rotation-aware `move_tool`, `set_tool_end`,
+  `set_tool_rect`, `set_tool_refs` (delta→two tool ids), `set_tool_params`
+  (per-tool eps/ta/refl overrides), `remove_tool`, `clear_tools`,
+  `list_tools`, `read_table` (rows: id/kind/label/selected/alarm/value_c/
+  value + min/max/min_c/max_c/area; calls `_need_plane()` first so values
+  always match the current plane), `set_alarm` (per-tool, validate-then-
+  commit), `alarm_events` (drains the queue; **calls `_refresh()` first** so
+  a poll never misses an edge), `set_alarm_globals` (beep/retrigger),
+  `save_preset`/`apply_preset`/`list_presets`/`delete_preset` via
+  `~/.thgmini.json["tool_presets"]` (same store as the GUI).
+- `src/mcp_server.py` — MCP tool wrappers for the whole M2 surface
+  (`add_tool`, `select_tool`, `move_tool`, `set_tool_end`, `set_tool_rect`,
+  `set_tool_refs`, `set_tool_params`, `remove_tool`, `clear_tools`,
+  `list_tools`, `read_table`, `set_alarm`, `set_alarm_globals`,
+  `alarm_events`, presets). `main()` now owns the Session and disconnects
+  in a `finally` before interpreter finalisation.
+- `tests/test_mcp.py` — +`test_tools_and_table`, +`test_alarms` (incl.
+  preset round-trip). 14 checks; all 10 suites green.
+- **Shutdown segfault/abort fixed** (pre-existing, surfaced by the M2 live
+  smoke): a connected `Session` exiting could segfault (exit 139) or abort
+  (exit 134) in libusb teardown. Root cause: the daemon read thread can be
+  mid-`dev.read`/`_full_restart` while libusb's context is finalised
+  (weakref.finalize hook fires even before/around user atexit, so an
+  atexit-only join does not always win the race). Fixes: `atexit.register(
+  self.disconnect)`; libusb backend keepalive (`usb.backend.libusb1.
+  get_backend()` held on the Session — note `usb.backend` is **not** an
+  attribute of the `usb` module); `if self.stop.is_set(): return` guards in
+  `_read_loop`'s read-error branch and the watchdog tick; two-stage join
+  (5 s + 8 s) in `disconnect`; and `mcp_server.main()` disconnecting in a
+  `finally` (the decisive fix — 8/8 clean exit-0 smokes after it).
+- Live GW192A smoke (M2): connect → frame_stats (max 35.9 / min 18.3 °C) →
+  spot+box tools → `set_tool_rect` → `set_alarm` → `alarm_events` →
+  `snapshot` (ImageContent) + `snapshot_png` (210 KB PNG) → preset
+  save/apply/list/delete → `read_table` (2 rows) → disconnect. Clean.
+- Gotchas: MCP tool args are keyword-only in practice — `call_tool(name,
+  None)` raises UnexpectedToolError, always pass a dict; a smoke helper's
+  own `name=` kwarg collides with tool params named `name` (rename the
+  helper param); `set_tool_rect` takes sensor-space `tool_id,r0,c0,r1,c1`
+  (not display x/y/w/h).
+
+**How to verify:** `.venv/bin/python tests/test_mcp.py` and the other 9
+suites; live: the M2 smoke recipe above (`Session` + `create_server` +
+`asyncio.run(srv.call_tool(...))`), ending with `sess.disconnect()`.
+
+**Next steps:** M3 capture & review (`save_jpg`, `save_radiometric_jpg`,
+`record_start/stop`, `list_saves`, `read_save`), then M4 (scenes/materials/
+annotations + resources/prompts + `tools/mcp_smoke.py` + README).
+
 ## 2026-12-29 (mcp M1) — radiometry & imaging tools landed
 
 **Current focus:** executing `docs/MCP_PLAN.md` — M0 + M1 done; M2
