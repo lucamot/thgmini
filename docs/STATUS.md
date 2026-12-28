@@ -1,6 +1,6 @@
 # thgmini — project status report
 
-**Last updated: 2026-12-23.** Living document — update whenever a milestone or
+**Last updated: 2026-12-28.** Living document — update whenever a milestone or
 roadmap step completes, starts, or changes scope (see [AGENTS.md](../AGENTS.md)).
 Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
@@ -42,6 +42,16 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   extended with alarm phases. All seven suites green; **live-verified on the
   GW192A: fires on rising edge, re-buzzes while tripped, clears/re-arms**.
   See HANDOVER 2026-12-23 (step 3).
+- **Streaming-handling port from the iOS app (2026-12-28, branch
+  `feat/stream-port`):** the GW192A streaming advances proven in
+  `thgmini_ios` are ported into the Python/tkinter app —
+  `src/stream_watchdog.py` (pure stall detector + soft/full-restart/give-up
+  recovery ladder, iOS-mirrored offline tests), `src/payload_meta.py` (the
+  verified 33,792-B container layout + frame validity gate),
+  `FrameScanner.last_meta` (container frame-counter metadata on rich
+  streams), and `Live` read-loop integration (watchdog-driven recovery
+  instead of dying on the first stall/read error; live-verified: 14 s smoke,
+  ~12.5 fps, container counters visible).  See HANDOVER 2026-12-28.
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.

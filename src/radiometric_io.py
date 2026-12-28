@@ -44,6 +44,7 @@ single-file JPEG with an embedded APP2 segment, vendor-style):
 """
 import numpy as np
 
+import payload_meta
 from thermal import FRAME, W, H, PLANE
 
 
@@ -95,6 +96,11 @@ class FrameScanner:
 
     Any constant stride works (19242 B live, 67724 B capture layout); a broken
     stride (mode change, corruption) drops back to a rescan, so it self-heals.
+    When the stream carries the full 33,792-B container (rich/committed
+    state), the last emitted frame's container metadata (frame counter,
+    trailer plane min/max — see payload_meta.py, ported from the iOS app)
+    is exposed as ``FrameScanner.last_meta`` for diagnostics; the compact
+    live stride leaves it None.
     Pure logic — no USB, no GUI — exercised offline by
     tests/test_radiometric_io.py.
 
@@ -116,11 +122,17 @@ class FrameScanner:
         self.buf = bytearray()
         self.stride = None      # learned frame stride; None until two starts
         self._learn = False     # True: frame emitted at 0, hunting the next start
+        # PayloadMeta of the last emitted frame, when the stream carries the
+        # full 33,792-B container (rich/committed state; the compact 19,242-B
+        # live stream carries no container and leaves this None).  Diagnostic
+        # only — the frame counter / trailer fields from payload_meta.
+        self.last_meta = None
 
     def reset(self):
         self.buf.clear()
         self.stride = None
         self._learn = False
+        self.last_meta = None
 
     def feed(self, data):
         """Append raw ep-0x81 bytes; return the list of planes completed."""
@@ -129,9 +141,15 @@ class FrameScanner:
         while True:
             if self.stride is not None and not self._learn:
                 if len(self.buf) >= self.stride:
-                    g = decode_frame(bytes(self.buf[:self.stride]))
+                    win = bytes(self.buf[:self.stride])
+                    g = decode_frame(win)
                     if g is not None:
                         out.append(g)
+                        if self.stride >= payload_meta.CONTAINER:
+                            # Rich stream: the frame may carry the full
+                            # container — expose its metadata for diagnostics.
+                            self.last_meta = payload_meta.parse(
+                                strip_headers(win))
                         del self.buf[:self.stride]
                         continue
                     self.stride = None    # stride broke (mode change / noise)

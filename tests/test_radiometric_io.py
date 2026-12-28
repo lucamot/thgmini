@@ -219,6 +219,37 @@ def test_scanner_bounds_and_empty():
     print('ok  FrameScanner: empty feeds safe, backlog bounded at MAX_BUF')
 
 
+def test_scanner_last_meta():
+    """Rich-stream frames carrying the full 33,792-B container expose the
+    container metadata (frame counter) via ``last_meta``; the compact live
+    stride (no container) leaves it None, and reset() clears it."""
+    import struct
+    import payload_meta as pm
+    # compact live stride: no container in the frame -> last_meta stays None
+    sc = rio.FrameScanner()
+    sc.feed(b''.join(build_live_frame(p.tobytes())
+                     for p in distinct_planes(2)))
+    assert sc.last_meta is None
+    # capture layout: stripped payload = container (plane inside) + filler
+    pay = bytearray(pm.CONTAINER)
+    pay[0:PLANE] = gray_plane().tobytes()
+    struct.pack_into('<H', pay, pm.TRAILER_OFF + pm.TRAILER_COUNTER, 777)
+    struct.pack_into('<I', pay, pm.METADATA_OFF + 0xd4, 60000)
+    pay_full = bytes(pay) + b'\x00' * (67 * 1000 + 588 - pm.CONTAINER)
+    fr = b''.join(HDR + pay_full[i * 1000:(i + 1) * 1000] for i in range(67))
+    fr += HDR + pay_full[67 * 1000:]
+    sc2 = rio.FrameScanner()
+    out = sc2.feed(fr * 2)
+    assert len(out) == 2, f'expected 2 frames, got {len(out)}'
+    assert sc2.last_meta is not None, 'container metadata not exposed'
+    assert sc2.last_meta.counter == 777, sc2.last_meta.counter
+    assert sc2.last_meta.looks_initialised is True
+    sc2.reset()
+    assert sc2.last_meta is None
+    print('ok  FrameScanner: last_meta exposes container counter; '
+          'None on compact stride and after reset()')
+
+
 def main():
     for fn in (test_roundtrip_exact,
                test_consistent_with_strip_plus_plane,
@@ -233,6 +264,7 @@ def main():
                test_scanner_midstream_start,
                test_scanner_stride_change_self_heals,
                test_scanner_capture_layout_stride,
+               test_scanner_last_meta,
                test_scanner_bounds_and_empty):
         fn()
     print('ALL RADIOMETRIC_IO TESTS PASS')
