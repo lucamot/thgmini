@@ -57,7 +57,16 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   official `mcp` SDK as an optional extra) exposing the full technician
   surface (connect/identify, calibrate/anchor, snapshot/stats/sampling,
   measurement tools, alarms, capture/review) over the already-refactored
-  modules. Milestones M0–M4 with exits, tests and guardrails. Not started.
+  modules. Milestones M0–M4 with exits, tests and guardrails.
+- **MCP M0 — session + server skeleton (2026-12-29, branch
+  `docs/mcp-plan`):** `src/session.py` (headless `Session`: camera
+  list/connect/status/disconnect/set_mode; the macOS race and Linux direct
+  claim are reused by *composing* `Live` — no extraction needed) +
+  `src/mcp_server.py` (official `mcp` SDK 2.x `MCPServer`, stdio, tools
+  registered over one Session; `mcp` stays optional via
+  `requirements-mcp.txt`). `Live` now exposes its claimed handle
+  (`self.dev`) — the only change to existing code. `tests/test_mcp.py`
+  (fake USB bus + full MCP tool registry) green; live GW192A smoke OK.
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
@@ -145,6 +154,18 @@ as of 2026-12-22):
       τ + IR-window compensation (F). *Parallel track; regression-guarded.*
 - [ ] **Step 6** — capture & review: radiometric JPEG save, gallery, re-edit,
       basic annotations, watermark (D.1–D.6). *Gate: D2 confirmed.*
+
+**MCP server milestones ([MCP_PLAN.md](MCP_PLAN.md), branch
+`docs/mcp-plan`):**
+
+- [x] **M0** — headless `Session` + MCP server skeleton (camera
+      list/connect/status/disconnect/set_mode); `tests/test_mcp.py`; live
+      GW192A smoke. *Done 2026-12-29 (`73544c7`).*
+- [ ] **M1** — radiometry & imaging tools (calibration, anchor, units,
+      display, snapshot, frame stats, point/region sampling).
+- [ ] **M2** — measurement tools, presets, alarms, alarm events.
+- [ ] **M3** — capture & review (JPG / radiometric JPG / MP4 / gallery).
+- [ ] **M4** — resources, prompts, scenes/materials, README + smoke tool.
 
 **Active blocker (must clear before step-1 live smoke / step 2):**
 

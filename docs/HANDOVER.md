@@ -4,6 +4,69 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-29 (mcp M0) — MCP milestone M0 landed
+
+**Current focus:** executing `docs/MCP_PLAN.md` — M0 (session + server
+skeleton) done; M1 (radiometry/snapshot) next.
+
+**What changed (branch `docs/mcp-plan`, commit `73544c7`):**
+
+- New `src/session.py` — headless `Session` (M0: `camera_list`,
+  `camera_connect`, `camera_status`, `camera_disconnect`, `set_mode`).
+  The claim/race is reused by **composing `Live`** (it is already
+  headless: out-deque + status callback + on_done) — the planned
+  "claim extraction" from `Live._race` turned out unnecessary; zero
+  duplication, macOS race comes free. `usb` is injectable for offline
+  tests (`Session(usb=FakeUSB)`); prefs shared with the GUI
+  (`~/.thgmini.json`). Alarm/tool/capture state is pre-wired for M2/M3.
+- New `src/mcp_server.py` — `create_server(session)` builds the official
+  `mcp` SDK 2.x `MCPServer` (FastMCP-style `@server.tool`, stdio via
+  `server.run('stdio')`). Note: **`mcp.server.fastmcp` is gone in mcp 2.x**
+  — use `from mcp.server.mcpserver import MCPServer, Image`. `mcp` stays
+  optional (`requirements-mcp.txt`); GUI + suites never import it.
+- `src/thgmini.py` — `Live` exposes its claimed handle (`self.dev`, set in
+  `_run` after the claim). Only change to existing code; behavior-
+  preserving (all 10 suites green).
+- New `tests/test_mcp.py` — fake USB bus (probe-blob ctrl transfers +
+  synthetic 1002-B wire frames) drives Session through the real Live read
+  loop and the MCP tool registry via `asyncio.run(server.call_tool(...))`.
+
+**State of the tree:** branch `docs/mcp-plan`; commits `2607ac9` (plan) +
+`73544c7` (M0). Not pushed. `main` untouched. `mcp==2.4.1` installed in
+`.venv`.
+
+**Next steps (in order):**
+
+1. **M1:** headless radiometry + imaging — `set_calibration`,
+   `anchor`, `set_unit`, `set_display`, `snapshot` (rendered PNG via the
+   headless render path), `frame_stats`, `sample_point`, `sample_region`.
+   Session already has `_refresh()` (EMA plane + tool values + alarm
+   events) as the data-path hook.
+2. **M2:** measurement tools, per-tool overrides, presets, alarms,
+   `alarm_events`.
+3. Then M3 (capture/review) → M4 (resources/prompts), per MCP_PLAN.md.
+
+**Gotchas:**
+
+- mcp 2.x API: `MCPServer` (not `FastMCP`), tools return dicts → JSON
+  text blocks; images via the `Image` helper class (M1's snapshot).
+- `FakeDev.read` must raise `usb.core.USBTimeoutError('...')` **with an
+  argument** (pyusb 1.3 `USBError.__init__` requires strerror) and loop
+  its buffer — an exhausted stream otherwise triggers the watchdog
+  full-restart ladder.
+- `devices.find(usb)`/`Live._run(usb, usbutil)` take the usb *module*
+  (they do `usb.core.find`), not `usb.core` — the Session seam returns
+  `(module, util)`.
+- Live smoke on this box: camera present (37b4:0102, sn EA4522267);
+  `camera_connect` works headless while no GUI runs.
+
+**How to verify:**
+
+```
+.venv/bin/python tests/test_mcp.py       # expect: ALL MCP TESTS PASS
+.venv/bin/python tests/test_offline.py   # expect: ALL OFFLINE TESTS PASS
+```
+
 ## 2026-12-29 (mcp plan) — MCP server plan written
 
 **Current focus:** planning an MCP server that lets an agent drive the
