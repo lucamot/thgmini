@@ -4,6 +4,45 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-28 (UI rehaul) — modern-light theme + layout rebuild
+
+**Current focus:** UI rehaul, branch `feat/ui-rehaul` (off `dev`); the work
+is uncommitted at the time of writing.
+
+**What changed:**
+
+- `src/theme.py` (new): Adwaita-ish light tokens (`BG/CARD/HEADER/TEXT/MUTED/
+  ACCENT/SEL_BG`), `ui_font`, and `apply(root)` which registers the named
+  ttk styles (header bar, muted captions, card frames, tabbed inspector,
+  armed tool buttons, results table) over the first available ttkthemes
+  theme — `arc` preferred, `clam` fallback. `ttkthemes` is installed in
+  `.venv` and is an *optional* dependency.
+- `src/thgmini.py`: layout rebuilt — slim header bar (LED + status/fps/dev +
+  on-demand alarm banner left; Connect/Stop right), canvas-centric stage
+  (preview canvas + legend + now-packed results table), tabbed inspector
+  notebook (Image/Radiometry/Tools/Alarms/Capture). The collapsible
+  `_section` helper is gone; tool-mode buttons are ttk with an accent
+  `ToolOn.TButton` style when armed; alarm banner repacks into the header.
+  All attribute names pinned by `tools/smoke_measure_gui.py` survive.
+- `tests/test_theme.py` (new) and `tools/ui_screenshot.py` (new; captures
+  the window via ffmpeg `-window_id`; the optional `--clean` flag produces
+  the README hero shot).
+- README: hero image + caption regenerated, ttkthemes documented as optional.
+
+**Gotchas:**
+
+- This X server (GNOME Shell on `:0`) returns **black** for root-region
+  x11grab/PIL grabs; capture the app window with ffmpeg
+  `-window_id <root.winfo_id()>` instead.
+- Tk 9: ttk widgets take `foreground`, not `fg`, and `cget('foreground')`
+  returns a color object — compare with `str(...)`.
+- `ttkthemes` degrades gracefully: `theme.apply` falls back to `clam`.
+
+**How to verify:** `.venv/bin/python tests/test_theme.py`;
+`.venv/bin/python tools/smoke_measure_gui.py`;
+`.venv/bin/python tools/live_tool_check.py` (needs the camera);
+`.venv/bin/python tools/ui_screenshot.py /tmp/ui.png` for a visual check.
+
 ## 2026-12-28 (branch tidy) — mcp-plan merged into dev
 
 **Current focus:** housekeeping — nothing in flight.

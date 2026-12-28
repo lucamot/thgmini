@@ -127,6 +127,19 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   "ISUSB 2033" assumption are corrected (see HANDOVER 2026-12-23 empirical).
   No product code yet; `tools/probe_mode.py` added.
 
+- **UI rehaul (2026-12-28, branch `feat/ui-rehaul`):** modern-light,
+  Adwaita-style GUI. New `src/theme.py`: palette tokens + `apply(root)`
+  layering named ttk styles over the first available ttkthemes theme
+  (`arc` preferred, `clam` fallback; ttkthemes optional). Layout rebuilt as
+  a slim header bar (status LED, alarm banner, connect/stop), a
+canvas-centric stage (preview + legend + results table) and a tabbed
+  inspector (Image / Radiometry / Tools / Alarms / Capture). Behaviour
+  preserved — every attribute name pinned by `tools/smoke_measure_gui.py`
+  survives; the results table is now actually packed (it was orphaned on
+  `dev`); armed tool mode shows an accent button style. New
+  `tests/test_theme.py` + `tools/ui_screenshot.py`; README hero/caption
+  refreshed. All suites + GUI smokes green.
+
 ## To do
 
 Implementation of the roadmap, in order (steps 0–1 done on branch `dev`
