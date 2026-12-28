@@ -4,6 +4,50 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-29 (mcp M3) — capture & review landed
+
+**Current focus:** executing `docs/MCP_PLAN.md` — M0+M1+M2+M3 done;
+**M4 next**: resources/prompts, `set_material`/`apply_scene`/`annotate`,
+README section + `tools/mcp_smoke.py` acceptance.
+
+**What changed (branch `docs/mcp-plan`, commit `4a93d28`):**
+
+- `src/radiometric_io.py` — D2 encode/decode implemented: `encode()`
+  (viewable grayscale JPEG + APP2 right after SOI: JSON meta + raw
+  96×96 u16-LE plane, <64 KB → single segment), `decode()` →
+  `(plane, meta)` / `(None, None)` for plain JPEGs, `is_radiometric()`
+  (1 KiB probe), `T_from()` (stored calibration), `list_gallery()`.
+- `src/session.py` — M3 surface: `outdir()` (shared `~/.thgmini.json`
+  'outdir'), `save_jpg(overlay)`, `save_radiometric_jpg()`,
+  `record_start()`/`record_stop()` (ffmpeg rawvideo pipe via
+  `open_recorder`, GUI parity) with a ~25 Hz **pump thread** that ticks
+  `_refresh` so frames reach the pipe without a caller (the GUI's
+  `App.tick()` role), `_rec_feed()` per new plane, `list_saves()`,
+  `read_save(path)` (radiometric → meta + stats + current tools
+  re-evaluated over the stored plane; plain JPG → file info).
+  `render_image(refresh=False)` added so `_rec_feed` cannot recurse via
+  `_need_plane` (bit me once: RecursionError).
+- `src/mcp_server.py` — M3 wrappers: `save_jpg`, `save_radiometric_jpg`,
+  `record_start`, `record_stop`, `list_saves`, `read_save`.
+- `tests/test_mcp.py` — +`test_capture_and_review` (lossless plane
+  round-trip, `T_from` == live T, record frame count ≥ 1, gallery probe
+  flags only the rad file, read_save re-analysis with a tool).
+  15 checks; all 10 suites green. Live GW192A smoke: 18-frame MP4,
+  rad JPEG re-opened with stats + spot value == centre pixel.
+
+**Gotchas:**
+
+- `_rec_feed` must render from the cached plane (`refresh=False`):
+  going through `_need_plane` → `_refresh` → `_rec_feed` recurses.
+- Without the pump thread, `record_stop` reports 0 frames when nothing
+  polls between start/stop (headless has no GUI tick).
+- `read_save` accepts a full path or a bare name inside the save dir.
+
+**How to verify:** `.venv/bin/python tests/test_mcp.py` (15 checks);
+full suite loop over `tests/test_*.py` (10 green); live smoke =
+connect → save_jpg/save_radiometric_jpg → record_start/stop →
+list_saves → read_save.
+
 ## 2026-12-29 (mcp M2) — measurement tools, alarms, presets landed
 
 **Current focus:** executing `docs/MCP_PLAN.md` — M0+M1+M2 done; **M3

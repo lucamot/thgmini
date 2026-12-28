@@ -178,7 +178,11 @@ as of 2026-12-22):
       shutdown hardening (atexit disconnect, backend keepalive, read-loop
       stop guards, disconnect-before-finalisation in `mcp_server.main`).
       *Done 2026-12-29 (`2c43ce9`).*
-- [ ] **M3** — capture & review (JPG / radiometric JPG / MP4 / gallery).
+- [x] **M3** — capture & review (JPG / radiometric JPG / MP4 / gallery):
+      `save_jpg`, `save_radiometric_jpg` (D2 single-file JPEG with APP2:
+      JSON meta + raw plane), `record_start/stop` (ffmpeg pipe + pump
+      thread), `list_saves`, `read_save` (re-analysis over the stored
+      plane). *Done 2026-12-29 (`4a93d28`).*
 - [ ] **M4** — resources, prompts, scenes/materials, README + smoke tool.
 
 **Active blocker (must clear before step-1 live smoke / step 2):**
