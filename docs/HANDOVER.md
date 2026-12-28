@@ -4,6 +4,67 @@
 > work session so the next agent/person can continue cold. Prefer short,
 > factual, dated bullet entries; refresh the top sections, keep old entries.
 
+## 2026-12-29 (mcp M1) — radiometry & imaging tools landed
+
+**Current focus:** executing `docs/MCP_PLAN.md` — M0 + M1 done; M2
+(measurement tools, alarms, presets) next.
+
+**What changed (branch `docs/mcp-plan`, commit after M0):**
+
+- `src/session.py` — M1 surface: `set_calibration` (eps/ta/refl, validated),
+  `set_calib_layer` (display/record), `anchor` (live_thermo `--anchor-c`
+  re-basing on the frame mean; clears with `t_c=None`), `set_unit` (C/F/K),
+  `set_display` (palette/invert/autoscale+manual scale/enhance/rot/mirrors/
+  legend — validate-then-commit so a rejected call changes nothing),
+  `frame_stats`, `sample_point` / `sample_region` (displayed coords, mapped
+  back to sensor space through `_unrot_pos`), and the headless render path:
+  `render_image()` / `snapshot_png()` mirror `App.render` (LUT → rotate/
+  mirror → IR-enhance → markers/OSD/tools → legend composited into a 64-px
+  right gutter since a snapshot is one self-contained PNG). Display-range
+  smoothing (1/99 percentile + 0.9/0.1 EMA) moved into `_refresh`, exactly
+  like the GUI's per-tick render.
+- Gotchas found while building it:
+  - EMA holds the previous scale: `anchor` and `set_calib_layer` reset
+    `self.ema` (big re-bases must not blend across). `set_calibration`
+    (eps/ta/refl) keeps the EMA — small perturbations converge.
+  - `set_display` originally applied `lo`/`hi` before validating the pair;
+    now validate-then-commit.
+  - Tool drawing is **duplicated** headlessly in `session.py` (mirror of
+    `App._draw_tools` without selection handles). Keep both in sync when
+    touching overlays.
+- `src/mcp_server.py` — M1 tools registered: `set_calibration`,
+  `set_calib_layer`, `anchor`, `set_unit`, `set_display`, `snapshot`
+  (returns an `Image` content block; `overlay=False` = bare thermal image),
+  `frame_stats`, `sample_point`, `sample_region`. Optional tool params use
+  `X | None = None` annotations (pydantic infers Optional).
+- `tests/test_mcp.py` — +6 tests (calibration validation, calib layer /
+  units, exact-anchor on a uniform plane, display validation, snapshot PNG
+  size/legend gutter + MCP image content, sampling incl. rotation-aware
+  geometry). All 10 suites green.
+- Live GW192A smoke: connect → anchor(30 °C) → mean 29.97 °C (EMA lag, as
+  expected) → frame_stats/sample_point/sample_region/set_unit(F)/
+  set_display(ironbow)/snapshot PNG all sane; snapshot visually verified
+  (markers, OSD, °F legend ticks).
+
+**State of the tree:** branch `docs/mcp-plan`; commits `2607ac9`, `73544c7`,
+`f19a430` + the M1 code/docs commit. Not pushed. `main` untouched.
+
+**Next steps:**
+
+1. **M2:** measurement tools & alarms — add/move/set-end/set-rect/remove/
+   clear, `read_table`, `set_tool_params`, presets, alarm limits/retrigger,
+   `alarm_events` (state is pre-wired: `self.mgr`, `self.tool_vals`, alarm
+   fields).
+2. Then M3 (capture/review: save JPG, record start/stop, gallery) → M4
+   (scenes/materials/annotations, resources/prompts), per `MCP_PLAN.md`.
+
+**How to verify:**
+
+```
+.venv/bin/python tests/test_mcp.py       # expect: ALL MCP TESTS PASS
+for t in tests/test_*.py; do .venv/bin/python "$t"; done
+```
+
 ## 2026-12-29 (mcp M0) — MCP milestone M0 landed
 
 **Current focus:** executing `docs/MCP_PLAN.md` — M0 (session + server

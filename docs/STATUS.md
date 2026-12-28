@@ -67,6 +67,14 @@ Roadmap reference: [ROADMAP.md](ROADMAP.md) · detail:
   `requirements-mcp.txt`). `Live` now exposes its claimed handle
   (`self.dev`) — the only change to existing code. `tests/test_mcp.py`
   (fake USB bus + full MCP tool registry) green; live GW192A smoke OK.
+- **MCP M1 — radiometry & imaging tools (2026-12-29, branch
+  `docs/mcp-plan`):** `Session` M1 surface (`set_calibration`,
+  `set_calib_layer`, `anchor` — `--anchor-c` re-basing, `set_unit`,
+  `set_display`, `frame_stats`, `sample_point`/`sample_region`) + headless
+  render path (`render_image`/`snapshot_png` mirroring `App.render`, legend
+  composited into the PNG); MCP tools registered incl. `snapshot` as an
+  image content block. `tests/test_mcp.py` +6 tests; live GW192A smoke
+  (anchor → 29.97 °C, °F units, ironbow snapshot visually verified).
 - **Hardware bring-out:** GW192A-class USB thermal camera; raw radiometric bulk
   streaming on macOS (plug-in race) and Linux (direct claim + udev rule);
   UVC negotiation, frame resync, stream-health diagnostics.
@@ -161,8 +169,9 @@ as of 2026-12-22):
 - [x] **M0** — headless `Session` + MCP server skeleton (camera
       list/connect/status/disconnect/set_mode); `tests/test_mcp.py`; live
       GW192A smoke. *Done 2026-12-29 (`73544c7`).*
-- [ ] **M1** — radiometry & imaging tools (calibration, anchor, units,
+- [x] **M1** — radiometry & imaging tools (calibration, anchor, units,
       display, snapshot, frame stats, point/region sampling).
+      *Done 2026-12-29.*
 - [ ] **M2** — measurement tools, presets, alarms, alarm events.
 - [ ] **M3** — capture & review (JPG / radiometric JPG / MP4 / gallery).
 - [ ] **M4** — resources, prompts, scenes/materials, README + smoke tool.
