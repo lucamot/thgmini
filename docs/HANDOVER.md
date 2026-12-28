@@ -6,8 +6,9 @@
 
 ## 2026-12-28 (UI rehaul) — modern-light theme + layout rebuild
 
-**Current focus:** UI rehaul, branch `feat/ui-rehaul` (off `dev`); the work
-is uncommitted at the time of writing.
+**Current focus:** UI rehaul landed and merged into `dev` (fast-forward,
+`8078be8`); `dev` is ahead of `origin/dev` — push pending (the gh credential
+helper fails from the agent shell).
 
 **What changed:**
 
