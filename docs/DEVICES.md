@@ -59,7 +59,7 @@ for a certified match.
    mandatory (on GW192A it is: ~250 counts between power cycles).
 6. **Send a PR** with the new profile entry, the measured constants, and the
    certification numbers.  No third-party binaries or user captures in the PR —
-   measurements and code only (see `LEGAL.md`).
+   measurements and code only.
 
 ## What is *not* per-device
 

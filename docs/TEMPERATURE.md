@@ -4,7 +4,7 @@ How the raw bytes coming off this camera become degrees Celsius, from the USB
 descriptors up to the certified calibration layers.  Everything described here
 was measured from the hardware itself and from the device's *own output*
 (rendered frames and saved JPEG snapshots); no third-party code or binaries are
-included with this project (see `LEGAL.md`).
+included with this project.
 
 ![vendor palette](../assets/palette_thg.png)
 

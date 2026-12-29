@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mcp_smoke — scripted end-to-end live session over the MCP surface
-(docs/MCP_PLAN.md M4 acceptance: the technician runbook runs with no human
+(acceptance: the technician runbook runs with no human
 intervention).  Drives the same MCPServer the stdio agent talks to, one
 `call_tool` per runbook step, and prints a PASS/FAIL line per step.
 

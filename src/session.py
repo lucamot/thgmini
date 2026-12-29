@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""session — the headless camera session behind the MCP server (MCP_PLAN M0).
+"""session — the headless camera session behind the MCP server.
 
 `Session` owns one GW192A and the whole thgmini pipeline *without* tkinter:
 device claim, radiometric mode, the Live read loop (FrameScanner + stream
 watchdog), calibration state, measurement tools, alarms, capture and review.
 The GUI (thgmini.App) and a Session are mutually exclusive per camera — one
-pyusb claim at a time (decision M1 in docs/MCP_PLAN.md).
+pyusb claim at a time.
 
 Design notes:
 
@@ -14,7 +14,7 @@ Design notes:
   an on_done hook, and runs the plug-in race (macOS) or direct claim (Linux)
   plus the watchdog-driven read loop.  Session instantiates it, calls its
   internal `_run(usb, usbutil)` in a thread, and consumes the plane deque.
-  Zero changes to existing code (the plan's M0 "claim extraction" turned out
+  Zero changes to existing code (the original "claim extraction" idea turned out
   to be unnecessary — Live is the reusable claim path).
 * `usb` is injectable for offline tests: `Session(usb=FakeUSB)` uses
   `FakeUSB.core` / `FakeUSB.util` instead of pyusb (same pattern as
@@ -26,7 +26,7 @@ Design notes:
   layer (src/mcp_server.py) stays a thin wrapper.  °C internally; geometry in
   sensor coordinates (measure.map_pos/unmap_pos).
 
-Milestone coverage (docs/MCP_PLAN.md):
+Milestone coverage:
   M0 — camera_list / connect / status / disconnect / set_mode
   M1 — radiometry, calibration, display, snapshot, stats, sampling
   M2 — measurement tools, alarms, presets
@@ -813,7 +813,7 @@ class Session:
         return {'ok': True, 'materials': dict(scenes_mod.MATERIALS)}
 
     def set_material(self, name):
-        """Emissivity from the material table (plan §F.1)."""
+        """Emissivity from the material table."""
         try:
             eps = scenes_mod.material_eps(str(name))
         except KeyError as e:
@@ -822,7 +822,7 @@ class Session:
         return {'ok': True, 'material': name, 'eps': eps}
 
     def apply_scene(self, name):
-        """Scene preset -> palette/scale/enhance + eps/ta/refl (plan §C.6).
+        """Scene preset -> palette/scale/enhance + eps/ta/refl.
         Validation lives in set_display/set_calibration; a rejected field
         leaves the scene partially applied, same as the GUI's Apply."""
         try:

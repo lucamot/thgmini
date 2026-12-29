@@ -3,9 +3,8 @@
 
 NOTE (2026-12-23): the ISUSB sweep below was a dead end — the real mode
 control is a plain UVC probe-blob SET_CUR on wIndex=1 (mode in blob bytes
-[2:4]: 01 03 = radiometric, 02 02 = video). See docs/HANDOVER.md
-(2026-12-23 empirical probing) + docs/USB_PROTOCOL_RE.md. Kept as a record
-of the Phase-0 exploration.
+[2:4]: 01 03 = radiometric, 02 02 = video).  Empirically verified by probing.
+Kept as a record of the Phase-0 exploration.
 
 Sweeps candidate ISUSB framings + UVC extension-unit control parameters for
 USB_THERMOMETRY_MODE (ISUSB cmd 2032 get / 2033 set) and verifies each

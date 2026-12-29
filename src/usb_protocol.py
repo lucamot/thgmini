@@ -3,8 +3,7 @@
 
 The GW192A (37b4:0102) exposes its UVC-video <-> radiometric switch as a plain
 UVC vendor control transfer against extension unit 1.  No ISUSB framing, no
-login, no AES are involved (see docs/USB_PROTOCOL_RE.md and docs/HANDOVER.md,
-2026-12-23 empirical probing).
+login, no AES are involved (verified by empirical probing).
 
 Control surface — a 34-byte "probe blob"::
 
@@ -22,11 +21,11 @@ hardcoded blobs required.
 
 Notes:
   * ``wIndex`` high byte is ignored by the firmware (0x0001 == 0x0101); the
-    unit byte 0x0a from earlier handover notes returns "Entity not found".
+    unit byte 0x0a from earlier notes returns "Entity not found".
   * Writing the *video* indicator re-enumerates the device; the *radiometric*
     write is clean.  thgmini only ever needs the radiometric direction.
   * ep0 control transfers are blocked (EBUSY) while uvcvideo is bound; the
-    caller must detach the kernel driver first (see devices.py / HANDOVER).
+    caller must detach the kernel driver first (see devices.py).
 
 This module is pure (bytes in / bytes out; no pyusb, no tkinter) so it is
 offline-testable — see tests/test_usb_protocol.py.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mcp_server — thgmini as an MCP server: the camera's full capability
-surface for any MCP-speaking agent (docs/MCP_PLAN.md, decision M2/M3).
+surface for any MCP-speaking agent.
 
 Stdio transport, official Python `mcp` SDK (installed as an optional extra —
 `pip install mcp`; the GUI and the test suites never need it).  One Session
@@ -9,7 +9,7 @@ mutually exclusive per camera (one pyusb claim).
 
 Run:  .venv/bin/python src/mcp_server.py        (stdio)
 
-Tool groups (mirroring docs/MCP_PLAN.md):
+Tool groups:
   M0  session   — camera_list, camera_connect, camera_status,
                   camera_disconnect, set_mode
   M1  radiometry— set_calibration, anchor, set_unit, set_display, snapshot,

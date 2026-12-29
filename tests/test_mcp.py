@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for the MCP layer (docs/MCP_PLAN.md M0): a fake USB bus
+"""Offline tests for the MCP layer: a fake USB bus
 drives Session.connect/status/disconnect through the real Live read loop,
 and the MCPServer is built over it and called through its tool registry.
 No camera, no tkinter window — same fake-device pattern as test_set_mode.py.

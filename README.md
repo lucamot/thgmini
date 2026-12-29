@@ -129,7 +129,7 @@ Full derivation, certification numbers and limitations:
 src/        thgmini.py (GUI), devices.py (profiles), capture/decode tools
 tools/      probe_device.py (new-model probe), make_assets.py, make_icons.py
 tests/      test_offline.py (hardware-free self-tests)
-docs/       TEMPERATURE.md, DEVICES.md, LEGAL.md
+docs/       TEMPERATURE.md, DEVICES.md
 assets/     palette_thg.png, icons/ (app icon: png sizes, .ico, .icns)
 udev/       60-thgmini.rules (Linux device-permission rule)
 ```
@@ -144,7 +144,7 @@ Run the self-tests (no camera needed):
 
 This project publishes original code and measurements taken from the hardware
 and the device's own output; no third-party proprietary code, binaries or
-user captures are included.  See [docs/LEGAL.md](docs/LEGAL.md).
+user captures are included.
 All product and company names are used nominatively; trademarks belong to
 their owners.  Thermal readings are indicative only — not medical or
 safety-grade.

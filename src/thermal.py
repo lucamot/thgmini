@@ -6,7 +6,7 @@ be exercised offline by tests/test_thermal.py.  The calibration model itself is
 certified — see docs/TEMPERATURE.md; any change to T4/L_env must keep
 `test_t4_anchors` in tests/test_offline.py passing.
 
-Contents (moved out of thgmini.py, step 0 of docs/ROADMAP.md — behavior
+Contents (moved out of thgmini.py — behavior
 preserving):
   FRAME, W, H, PLANE   bulk-frame / radiometric-plane layout constants
   MODELS               calibration layers (display / record)

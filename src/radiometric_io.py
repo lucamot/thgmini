@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """radiometric_io — radiometric data I/O.
 
-Live-frame decoding (implemented — mode-switch Phase 4, docs/MODE_SWITCH_PLAN.md):
+Live-frame decoding (implemented — mode-switch Phase 4):
 
   decode_frame(chunk) -> plane_u16 | None
       Decode one raw radiometric bulk chunk (as read from ep 0x81) into a 96x96
@@ -15,19 +15,19 @@ Live-frame decoding (implemented — mode-switch Phase 4, docs/MODE_SWITCH_PLAN.
       Wire layout (verified empirically on the live GW192A in Phase 0): every
       1002 bytes is a 2-byte transfer header (observed ``02 81``) followed by
       1000 bytes of payload; the 96x96 u16-LE gray plane is the first 18432
-      bytes of the stripped payload.  NOTE: MODE_SWITCH_PLAN.md originally
-      proposed parsing a bit-packed ``ifr_raw_pack_header`` here (from iOS-app
-      RE strings), but live probing showed a plain u16 plane — see HANDOVER.
+      bytes of the stripped payload.  NOTE: an earlier plan proposed parsing
+      a bit-packed ``ifr_raw_pack_header`` here (from iOS-app RE strings), but
+      live probing showed a plain u16 plane.
 
   FrameScanner (Phase 5 read-loop fix) — stride-agnostic live frame scanner:
       finds frame starts (header magic + grid check + decode gate), learns the
       stride from the wire, and emits one plane per stride in steady state.
       The live stride (19242 B, sometimes 38484 B) differs from FRAME (67724
       B, the capture-file layout constant), which is what the old fixed-window
-      read loop got wrong; see HANDOVER 2026-12-23 (Phase 5 fix).
+      read loop got wrong (Phase 5 fix).
 
 Radiometric JPEG encode/decode (implemented — MCP M3; D2 = single-file JPEG
-with an embedded APP2 segment, vendor-style; roadmap step 6 / Group D adds
+with an embedded APP2 segment, vendor-style; a later milestone adds
 the gallery UI + annotations on top):
 
   encode(plane_u16, meta) -> bytes
@@ -87,8 +87,8 @@ class FrameScanner:
 
     The GW192A's live radiometric stride is 19242 B — *not* the FRAME (67724
     B) capture-file layout constant — so a fixed-window loop drifts past its
-    resync window and spins on ``del buf[:2]`` (~7.3 s/frame; see HANDOVER
-    2026-12-23 Phase 5).  This scanner instead:
+    resync window and spins on ``del buf[:2]`` (~7.3 s/frame; Phase 5).
+    This scanner instead:
 
     1. finds frame starts by transfer-header magic (``02 81``) + a 3-block
        header-grid check (kills mid-frame false positives) + the gray-band
@@ -208,7 +208,7 @@ class FrameScanner:
             pos = idx + 1
 
 # ---------------------------------------------------------- radiometric JPEG
-# D2 (docs/IMPLEMENTATION_PLAN.md §5): one portable file — a normal viewable
+# D2: one portable file — a normal viewable
 # grayscale JPEG whose APP2 segment (inserted right after SOI, vendor NDMP
 # style) carries a JSON meta header + the raw 96x96 u16-LE gray plane.
 # Payload < 64 KB, so a single marker segment suffices.

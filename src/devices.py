@@ -110,8 +110,7 @@ def read_ids(dev):
 # 8-bit UVC video.  The mode lives in a UVC vendor probe blob on extension
 # unit 1 (selector 0x01): bytes [2:4] are the mode indicator (01 03 =
 # radiometric, 02 02 = video).  Switching is a plain read-modify-write of
-# those two bytes via SET_CUR — no ISUSB framing, no login.  See
-# docs/USB_PROTOCOL_RE.md and docs/MODE_SWITCH_PLAN.md.
+# those two bytes via SET_CUR — no ISUSB framing, no login.
 #
 # These helpers assume the device is already accessible (uvcvideo detached,
 # vendor interface claimed) — see Live._connect_direct in thgmini.py.  They

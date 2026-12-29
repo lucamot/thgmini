@@ -1,5 +1,5 @@
 """Measurement tools, value computation and alarm config (roadmap step 2,
-group A of docs/IMPLEMENTATION_PLAN.md; AlarmConfig is reused by step 3).
+group A; AlarmConfig is reused by step 3).
 
 Pure, offline-testable model — no tkinter, no camera:
 
@@ -14,7 +14,7 @@ Pure, offline-testable model — no tkinter, no camera:
                          (eps/ta/refl, A.6), presets (to_dict/from_dict,
                          A.7), and values(T, gray, params) -> {id: ToolValue}
 
-Design rules (AGENTS.md):
+Design rules:
   - °C internally; unit conversion is display-only (thermal.fmt_t).
   - Tool geometry is stored in sensor coordinates and mapped to the screen
     only via map_pos/unmap_pos (A.8: rotation/mirror must not corrupt it).

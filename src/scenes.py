@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """scenes — scene presets and emissivity/material tables for thgmini (stub).
 
-Pure module, filled in by step 4 (plan §C.6) and step 5 (plan §F.1).
-Planned API (see docs/IMPLEMENTATION_PLAN.md):
+Pure module, filled in by later milestones.
+Planned API:
 
   SCENES      dict[name, dict] built-in scene presets (electrical, hvac,
               moisture, mechanical, general) — each sets palette + scale mode
@@ -14,7 +14,7 @@ Planned API (see docs/IMPLEMENTATION_PLAN.md):
 User-defined scenes persist in ~/.thgmini.json under 'scenes'.
 """
 # ------------------------------------------------------------- built-in data
-# (plan §C.6 / §F.1: scene presets + emissivity table.  Pure data — the GUI
+# (scene presets + emissivity table.  Pure data — the GUI
 #  and the MCP Session both apply the returned dicts.)
 
 SCENES = {
@@ -31,7 +31,7 @@ SCENES = {
                    'lo': 10.0, 'hi': 60.0},
 }
 
-# Common IR targets (plan §F.1).  eps only; refl is nudged by the caller
+# Common IR targets.  eps only; refl is nudged by the caller
 # where the scene already carries a value.
 MATERIALS = {
     'skin':          0.98,
